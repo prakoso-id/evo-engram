@@ -1,0 +1,139 @@
+# Evo-Engram
+
+**Universal, local-first MCP memory server for any LLM** — combining **git-native plain Markdown**, **cognitive memory scoring**, and Google's **Self-Improvement Memory (SIM / CRSI)** paper ([arXiv:2611.18856v2](https://arxiv.org/abs/2611.18856)).
+
+Zero Docker. Zero external databases. Zero extra LLM/embedding API keys. Zero proprietary app lock-in. **100% MIT open-source.**
+
+---
+
+## Why Evo-Engram?
+
+Most AI memory systems force a bad trade-off:
+- **Multi-database backends** (Redis + Postgres + Vector DB + Graph DB) are powerful, but act as black boxes that are hard to inspect, hard to explain, and heavy to run across everyday LLM tools.
+- **Plain Markdown folders** are transparent and easy to edit, but quickly grow noisy, duplicated, contradictory, and too large for LLM context windows — and they don't track *how an agent's own edits and workflows evolved across models or tasks*.
+
+**Evo-Engram bridges both worlds with 3 pillars in 1 lightweight MCP server:**
+
+1. **Git-Native Plain Markdown Vault (Source of Truth)** — Every memory, strategy, conflict, and SIM record is a standard `.md` file with YAML frontmatter and standard relative links. Open, edit, or `git commit` in VS Code, GitHub, Neovim, or any editor — no Obsidian required.
+2. **Cognitive Memory Engine (Hidden `node:sqlite` FTS5 Index)** — Automatically synced and 100% rebuildable from Markdown. Brings write filtering (`importance >= 0.15`), token+bigram novelty dedup, 5-signal composite reranking, 4-signal confidence with time decay, EMA strategy reinforcement, conflict/hypothesis tracking (`open → leaning → resolved`), and deterministic token-budgeted compression — while keeping `memory_query` a **pure read** that never dirties `git status`.
+3. **Self-Improvement Memory (SIM) + 5 Real-World Upgrades over `arXiv:2611.18856v2`:**
+   - **Token-Budgeted SIM Compression:** Full-inject while under budget (§3.2); automatically compresses older/resolved entries when over budget while prioritizing matching `(domain, benchmark, policy_model)` provenance.
+   - **Local Hybrid Root-Cause Matching:** SQLite FTS5/BM25 + Jaccard similarity suggests near-duplicate merges across differently phrased models (e.g. Claude vs Gemini), alongside deterministic exact-string merge and transitive `aliases`.
+   - **Calibration & Anti-Thrashing Engine:** Computes `prediction_precision`, tracks unexpected regressions, and raises explicit `ANTI-THRASHING WARNING` alerts after 3+ non-improving attempts in the current setting.
+   - **Host-LLM-as-Proposer/Selector via MCP:** Works in real-time across Claude Code, Cursor, Gemini CLI, Codex, and Antigravity with zero double-LLM API keys, zero MCP timeouts, and safe multi-client cross-process locking.
+   - **Built-in Ablation & Audit Reports:** Supports `full | problem_only | none` ablation modes, strict Appendix D.3 JSON export/import, and auto-generates `EVOLUTION.md` with **Mermaid lineage diagrams** and a **Cross-Model Scorecard**.
+
+---
+
+## Quick Start (30 Seconds)
+
+**Prerequisite:** Node.js **v24+** (uses native `node:sqlite` with FTS5 — no C++ native build step).
+
+### Build locally
+
+```bash
+git clone https://github.com/prakoso-id/evo-engram.git
+cd evo-engram
+npm install
+npm run build
+```
+
+### Connect to any MCP Client
+
+Add `evo-engram` to your MCP configuration (works identically for **Claude Code**, **Cursor**, **Gemini CLI**, **Codex**, and **Antigravity**):
+
+```json
+{
+  "mcpServers": {
+    "evo-engram": {
+      "command": "node",
+      "args": [
+        "/absolute/path/to/evo-engram/dist/index.js",
+        "--vault",
+        "/path/to/your-project/.evo-engram"
+      ]
+    }
+  }
+}
+```
+
+Vault path priority: `--vault <path>` > `EVO_ENGRAM_VAULT` env var > `<cwd>/.evo-engram`.
+
+---
+
+## Vault Structure
+
+```text
+.evo-engram/
+├── .gitignore                  # Ignores .index/
+├── .index/
+│   ├── cache.sqlite            # Hidden disposable SQLite FTS5 cache (auto-rebuilt from Markdown)
+│   └── vault.lock              # Cross-process mutation lock
+├── EVOLUTION.md                # Auto-generated Mermaid transfer lineage + Cross-Model Scorecard
+├── memories/
+│   ├── preferences/
+│   ├── facts/
+│   ├── technical/
+│   └── general/
+├── strategies/                 # Reusable patterns with EMA effectiveness (alpha = 0.2)
+├── conflicts/                  # Competing hypotheses (open -> leaning -> resolved)
+└── sim/
+    ├── runs/                   # Per-run provenance, carried_from lineage, aliases
+    ├── problems/<run_id>/      # Root-cause entries + predicted vs fixed/missed attempt tables
+    └── exports/                # Optional Appendix D.3 JSON exports
+```
+
+Human notes placed outside `<!-- evo-engram:auto-start -->` / `<!-- evo-engram:auto-end -->` markers are preserved verbatim on updates.
+
+---
+
+## MCP Interface
+
+### Task Memory Tools (6)
+
+| Tool | Description |
+|---|---|
+| `memory_store` | Store a fact/preference/technical note (write filter + novelty dedup) or archive/unarchive by `archive_id`. |
+| `memory_query` | Pure-read retrieval across memories (75% budget), strategies (15%), and active conflicts (10%) with 5-signal reranking & deterministic compression. |
+| `memory_feedback` | Record `helpful: boolean` feedback to shift confidence & Bayesian ranking boosts. |
+| `strategy_record` | Create a reusable strategy or reinforce an existing one via EMA (`alpha = 0.2`). |
+| `conflict_manage` | Create a hypothesis from conflicting memories, add evidence (`open → leaning → resolved`), or resolve manually. |
+| `vault_status` | Inspect counts, pending attempts, thrashing alerts, YAML warnings, or force `rebuild_index: true`. |
+
+### Self-Improvement Memory / SIM Tools (8)
+
+| Tool | Description |
+|---|---|
+| `sim_init_run` | Initialize a SIM run for `(domain, benchmark, policy_model)`. |
+| `sim_carry_over` | Transfer a source run's problems, attempts, `aliases`, and `next_id` into a new target model/benchmark (resetting statuses to `active` for reassessment). |
+| `sim_get_context` | Render SIM context + verbatim 8 Appendix D.2 rules with `mode` (`full` \| `problem_only` \| `none`), `max_tokens` compression, and anti-thrashing alerts. |
+| `sim_record_prediction` | Pre-evaluation: log a pending attempt (`what`, `files`, `predicted[]`) under an existing `problem_id` or new `root_cause`; returns near-duplicate merge suggestions. |
+| `sim_record_outcome` | Post-evaluation: log `fixed[]`, `missed[]`, `regressed[]`, `passed/total`, `accepted`; computes prediction precision & thrashing state. |
+| `sim_merge_problems` | Merge duplicate problems preserving all attempts chronologically and updating transitive `aliases`. |
+| `sim_transfer_json` | Export/import inline Appendix D.3 JSON (`include_extensions`, `include_rejected`, `save_to_vault`). |
+| `sim_report` | Regenerate `EVOLUTION.md` with Mermaid lineage flowchart and Cross-Model Scorecard. |
+
+### Resources (3) & Prompts (2)
+
+- **Resources:** `engram://vault/summary`, `engram://sim/runs/{run_id}`, `engram://sim/evolution`
+- **Prompts:** `crsi-proposer`, `crsi-selector`
+
+---
+
+## Development & Tests
+
+```bash
+npm run build   # Compile TypeScript -> dist/
+npm test        # Run full Vitest suite (vault, scoring, task memory, SIM, context, report, MCP E2E, multi-process concurrency)
+```
+
+---
+
+## Related Projects & References
+
+- **Enterprise Multi-DB REST Backend (v1):** Need a standalone HTTP API backed by Redis, PostgreSQL, Qdrant, Neo4j, and a React D3 Dashboard? Check out [`ai-agent-memory-system`](https://github.com/prakoso-id/ai-agent-memory-system).
+- **Research Paper:** Xin Yu et al., *Self-Improvement Memory Enables Continual Recursive Self-Improvement*, [arXiv:2611.18856v2](https://arxiv.org/abs/2611.18856) (Google Cloud AI / Google DeepMind / PSU, 2026).
+
+## License
+
+[MIT](./LICENSE)
