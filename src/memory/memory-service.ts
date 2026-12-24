@@ -229,11 +229,23 @@ export class MemoryService {
     const conflictCounts = this.conflicts.getActiveConflictCounts(roleFiltered.map((m) => m.id));
     const nowMs = Date.now();
 
+    // SQLite FTS5 bm25() returns negative scores where more negative = stronger match.
+    // Normalize monotonically relative to the strongest hit in this query.
+    let maxAbsBm25 = 0;
+    for (const val of bm25ById.values()) {
+      if (val < 0 && Math.abs(val) > maxAbsBm25) {
+        maxAbsBm25 = Math.abs(val);
+      }
+    }
+
     const scored = roleFiltered.map((m) => {
       const bm25 = bm25ById.get(m.id);
-      const bm25Norm = bm25 !== undefined && bm25 < 0 ? 1 / (1 + Math.abs(bm25)) : 0;
+      const bm25Norm =
+        bm25 !== undefined && bm25 < 0 && maxAbsBm25 > 0
+          ? Math.abs(bm25) / maxAbsBm25
+          : 0;
       const sim = textSimilarity(input.query, `${m.content} ${m.tags.join(' ')}`);
-      const textRelevance = Math.min(1, Math.max(bm25Norm, sim));
+      const textRelevance = Math.min(1, bm25Norm > 0 ? 0.7 * bm25Norm + 0.3 * sim : sim);
 
       const confidence = computeConfidence({
         usageCount: m.usage_count,

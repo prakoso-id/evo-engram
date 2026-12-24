@@ -109,7 +109,8 @@ export async function exportSimJson(
   const includeExt = input.include_extensions ?? false;
   const includeRejected = input.include_rejected ?? false;
 
-  const { run, problems } = sim.getRun(input.run_id);
+  const { run } = sim.getRun(input.run_id);
+  const problems = sim.getSync().db.getSimProblems(run.id, includeExt);
 
   const exportedProblems: AppendixD3Problem[] = problems.map((p) => {
     const filteredAttempts = p.attempts.filter(
@@ -204,13 +205,18 @@ export async function importSimJson(
     sync.ensureLayout();
     sync.ensureSynced();
 
+    const runFilePath = sim.runFilePath(input.run_id);
     const existingRun = sync.db.getSimRun(input.run_id);
-    if (existingRun) {
+    if (existingRun || fs.existsSync(runFilePath)) {
       if (onConflict === 'error') {
         throw new Error(`SIM run already exists: ${input.run_id} (pass on_conflict: "overwrite" to replace)`);
       }
-      // Clean previous problem files for overwrite
-      const probDir = path.join(sync.vaultPath, 'sim', 'problems', input.run_id);
+      // Clean previous problem files for overwrite with strict containment check
+      const problemsRoot = path.resolve(sync.vaultPath, 'sim', 'problems');
+      const probDir = path.resolve(problemsRoot, input.run_id);
+      if (!probDir.startsWith(`${problemsRoot}${path.sep}`)) {
+        throw new Error(`Refusing to remove path outside sim/problems: ${probDir}`);
+      }
       if (fs.existsSync(probDir)) {
         fs.rmSync(probDir, { recursive: true, force: true });
       }
@@ -230,7 +236,6 @@ export async function importSimJson(
       'unknown';
 
     const now = new Date().toISOString();
-    const runFilePath = sim.runFilePath(input.run_id);
     const run: SimRunRecord = {
       id: input.run_id,
       kind: 'sim_run',

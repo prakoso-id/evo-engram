@@ -204,13 +204,14 @@ export class SimService {
   }
 
   problemFilePath(runId: string, problemId: string, name: string): string {
-    return path.join(
-      this.sync.vaultPath,
-      'sim',
-      'problems',
-      runId,
-      `${problemId}-${slugify(name)}.md`,
-    );
+    SafeIdSchema.parse(runId);
+    SafeIdSchema.parse(problemId);
+    const baseDir = path.resolve(this.sync.vaultPath, 'sim', 'problems');
+    const target = path.resolve(baseDir, runId, `${problemId}-${slugify(name)}.md`);
+    if (!target.startsWith(`${baseDir}${path.sep}`)) {
+      throw new Error(`Invalid problem path escapes vault: ${runId}/${problemId}`);
+    }
+    return target;
   }
 
   writeRunFile(run: SimRunRecord, problems: SimProblemRecord[], existingBody: string | null = null): void {
@@ -267,12 +268,12 @@ export class SimService {
       this.sync.ensureLayout();
       this.sync.ensureSynced();
 
-      if (this.sync.db.getSimRun(input.run_id)) {
+      const filePath = this.runFilePath(input.run_id);
+      if (this.sync.db.getSimRun(input.run_id) || fs.existsSync(filePath)) {
         throw new Error(`SIM run already exists: ${input.run_id}`);
       }
 
       const now = new Date().toISOString();
-      const filePath = this.runFilePath(input.run_id);
       const run: SimRunRecord = {
         id: input.run_id,
         kind: 'sim_run',
@@ -305,7 +306,8 @@ export class SimService {
       if (!sourceRun) {
         throw new Error(`Source SIM run not found: ${input.source_run_id}`);
       }
-      if (this.sync.db.getSimRun(input.target_run_id)) {
+      const targetRunFilePath = this.runFilePath(input.target_run_id);
+      if (this.sync.db.getSimRun(input.target_run_id) || fs.existsSync(targetRunFilePath)) {
         throw new Error(`Target SIM run already exists: ${input.target_run_id}`);
       }
 
@@ -493,6 +495,9 @@ export class SimService {
     SafeIdSchema.parse(input.run_id);
     SafeIdSchema.parse(input.problem_id);
     SafeIdSchema.parse(input.attempt_id);
+    if (input.passed > input.total) {
+      throw new Error(`Invalid outcome score: passed (${input.passed}) cannot exceed total (${input.total})`);
+    }
 
     return withVaultLock(this.sync.vaultPath, () => {
       this.sync.ensureLayout();
@@ -514,7 +519,11 @@ export class SimService {
       if (!attempt) {
         throw new Error(`Attempt not found on ${problem.id}: ${input.attempt_id}`);
       }
+      if (attempt.status !== 'pending') {
+        throw new Error(`Attempt ${attempt.attempt_id} on ${problem.id} is already completed and cannot be overwritten`);
+      }
 
+      const wasThrashing = problem.status === 'thrashing';
       const prevCompletedCurrent = problem.attempts.filter(
         (a) =>
           a.status === 'completed' &&
@@ -534,7 +543,7 @@ export class SimService {
       attempt.accepted = input.accepted;
 
       const precision = computePredictionPrecision(attempt.predicted, attempt.fixed);
-      const thrashing = isThrashingInCurrentSetting(problem.attempts, run);
+      const thrashingNow = isThrashingInCurrentSetting(problem.attempts, run);
 
       const improvedWithoutRegression =
         attempt.accepted &&
@@ -550,7 +559,10 @@ export class SimService {
 
       if (input.mark_resolved === true || (input.mark_resolved === undefined && autoResolve)) {
         problem.status = 'resolved';
-      } else if (thrashing && !improvedWithoutRegression) {
+      } else if (wasThrashing) {
+        // Stay thrashing until an accepted attempt improves passed/total with zero regressions
+        problem.status = improvedWithoutRegression ? 'active' : 'thrashing';
+      } else if (thrashingNow && !improvedWithoutRegression) {
         problem.status = 'thrashing';
       } else {
         problem.status = 'active';

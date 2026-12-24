@@ -224,4 +224,56 @@ describe('Task 6: Appendix D.3 JSON Transfer & EVOLUTION.md Report', () => {
     expect(geminiScore?.best_pass_rate).toBeCloseTo(0.95, 5);
     sync.close();
   });
+
+  it('test_extensions_export_preserves_merged_problems_and_import_guards_malformed_and_dotdot', async () => {
+    const { dir, sync, sim } = setup();
+    await sim.initRun({ run_id: 'run_merge', domain: 'coding', benchmark: 'tb4', policy_model: 'gemini-2.5-pro' });
+
+    const p1 = await sim.recordPrediction({
+      run_id: 'run_merge',
+      round: 1,
+      root_cause: 'Canonical issue',
+      what: 'Fix 1',
+      files: ['a.ts'],
+      predicted: ['t1'],
+    });
+    await sim.recordOutcome({
+      run_id: 'run_merge',
+      problem_id: p1.problem_id,
+      attempt_id: p1.attempt_id,
+      fixed: ['t1'],
+      missed: [],
+      passed: 10,
+      total: 10,
+      accepted: true,
+    });
+
+    const p2 = await sim.recordPrediction({
+      run_id: 'run_merge',
+      round: 2,
+      root_cause: 'Duplicate issue',
+      what: 'Fix 2',
+      files: ['b.ts'],
+      predicted: ['t2'],
+    });
+    await sim.mergeProblems({ run_id: 'run_merge', source_problem_id: p2.problem_id, target_problem_id: p1.problem_id });
+
+    const ext = await exportSimJson(sim, dir, { run_id: 'run_merge', include_extensions: true });
+    expect(ext.payload.problems.some((p) => p.id === 'P2' && p._evo?.status === 'merged' && p._evo?.merged_into === 'P1')).toBe(true);
+
+    // Reject ".." on overwrite so sim/ is never deleted
+    await expect(
+      importSimJson(sim, { run_id: '..', payload: ext.payload, on_conflict: 'overwrite' }),
+    ).rejects.toThrow();
+    expect(fs.existsSync(path.join(dir, 'sim', 'runs', 'run_merge.md'))).toBe(true);
+
+    // Reject overwriting a malformed run file when on_conflict === 'error'
+    const brokenPath = path.join(dir, 'sim', 'runs', 'malformed_run.md');
+    fs.writeFileSync(brokenPath, '---\nid: [invalid\n---\nKeep me\n', 'utf8');
+    await expect(
+      importSimJson(sim, { run_id: 'malformed_run', payload: ext.payload, on_conflict: 'error' }),
+    ).rejects.toThrow(/already exists/i);
+    expect(fs.readFileSync(brokenPath, 'utf8')).toContain('Keep me');
+    sync.close();
+  });
 });

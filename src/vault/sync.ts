@@ -203,6 +203,9 @@ export class VaultSync {
             const reason = `Unsupported or missing frontmatter kind "${kind}"`;
             log.warn({ filePath: absPath, reason }, 'Skipping unrecognized markdown file');
             newWarnings.push({ filePath: absPath, reason });
+            if (prev) {
+              this.db.deleteIndexedFile(relPath, prev.kind, prev.entity_id);
+            }
           }
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);

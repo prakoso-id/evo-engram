@@ -278,4 +278,55 @@ describe('Task 3: Task Memory, Strategy & Conflict Services', () => {
     expect(memOnly.total_tokens).toBeLessThanOrEqual(400);
     sync.close();
   });
+
+  it('test_bm25_normalization_ranks_strong_match_above_weak_match', async () => {
+    const { sync, memories, strategies } = setup();
+
+    // Seed background corpus so IDF differentiates terms clearly
+    for (let i = 0; i < 6; i++) {
+      await memories.store({
+        content: `Background filler document ${i} about deployment pipelines and docker containers.`,
+        category: 'general',
+        importance: 0.7,
+        tags: ['ops'],
+      });
+    }
+
+    const weak = await memories.store({
+      content: 'General architecture overview mentioning sqlite once among many unrelated paragraphs about networking routing caching proxies and load balancers.',
+      category: 'technical',
+      importance: 0.8,
+      tags: ['general'],
+    });
+    const strong = await memories.store({
+      content: 'SQLite FTS5 BM25 ranking optimization for sqlite full-text search queries in sqlite.',
+      category: 'technical',
+      importance: 0.8,
+      tags: ['general'],
+    });
+
+    const memRes = await memories.query({ query: 'sqlite fts5 bm25' });
+    expect(memRes.memories[0]!.id).toBe(strong.id);
+    expect(memRes.memories[0]!.score).toBeGreaterThan(
+      memRes.memories.find((m) => m.id === weak.id)!.score,
+    );
+
+    const weakStrat = await strategies.record({
+      pattern: 'General review checklist mentioning benchmark once among unrelated items about formatting style and linting.',
+      evidence: 'General note.',
+      domain: 'general',
+    });
+    const strongStrat = await strategies.record({
+      pattern: 'Always run benchmark verification before benchmark acceptance on benchmark suites.',
+      evidence: 'Benchmark rigor prevents regressions.',
+      domain: 'general',
+    });
+
+    const stratRes = strategies.search('benchmark verification', 5);
+    expect(stratRes[0]!.id).toBe(strongStrat.id);
+    expect(stratRes[0]!.score).toBeGreaterThan(
+      stratRes.find((s) => s.id === weakStrat.id)!.score,
+    );
+    sync.close();
+  });
 });

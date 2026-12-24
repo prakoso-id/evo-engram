@@ -376,4 +376,133 @@ describe('Task 4: SIM Core Service', () => {
     expect(mergedP2?.merged_into).toBe('P1');
     sync.close();
   });
+
+  it('test_rejects_dot_and_dotdot_ids_and_invalid_passed_gt_total', async () => {
+    const { sync, sim } = setup();
+
+    await expect(
+      sim.initRun({ run_id: '.', domain: 'coding', benchmark: 'tb4', policy_model: 'gemini-2.5-pro' }),
+    ).rejects.toThrow();
+    await expect(
+      sim.initRun({ run_id: '..', domain: 'coding', benchmark: 'tb4', policy_model: 'gemini-2.5-pro' }),
+    ).rejects.toThrow();
+
+    await sim.initRun({ run_id: 'run_valid', domain: 'coding', benchmark: 'tb4', policy_model: 'gemini-2.5-pro' });
+    const pred = await sim.recordPrediction({
+      run_id: 'run_valid',
+      round: 1,
+      root_cause: 'Score validation check',
+      what: 'Edit',
+      files: ['a.ts'],
+      predicted: ['t1'],
+    });
+
+    await expect(
+      sim.recordOutcome({
+        run_id: 'run_valid',
+        problem_id: pred.problem_id,
+        attempt_id: pred.attempt_id,
+        fixed: ['t1'],
+        missed: [],
+        passed: 25,
+        total: 20,
+        accepted: true,
+      }),
+    ).rejects.toThrow(/passed.*total/i);
+    sync.close();
+  });
+
+  it('test_record_outcome_rejects_completed_overwrite_and_rejected_cannot_clear_thrashing', async () => {
+    const { sync, sim } = setup();
+    await sim.initRun({ run_id: 'run_1', domain: 'coding', benchmark: 'tb4', policy_model: 'gemini-2.5-pro' });
+
+    let problemId = '';
+    let firstAttemptId = '';
+    for (let r = 1; r <= 3; r++) {
+      const pred = await sim.recordPrediction({
+        run_id: 'run_1',
+        round: r,
+        ...(problemId ? { problem_id: problemId } : { root_cause: 'Thrashing lockup' }),
+        what: `Attempt ${r}`,
+        files: ['src/x.ts'],
+        predicted: ['t1'],
+      });
+      problemId = pred.problem_id;
+      if (r === 1) firstAttemptId = pred.attempt_id;
+      await sim.recordOutcome({
+        run_id: 'run_1',
+        problem_id: problemId,
+        attempt_id: pred.attempt_id,
+        fixed: [],
+        missed: ['t1'],
+        passed: 10,
+        total: 20,
+        accepted: true,
+      });
+    }
+
+    // Attempting to overwrite an already-completed attempt must fail
+    await expect(
+      sim.recordOutcome({
+        run_id: 'run_1',
+        problem_id: problemId,
+        attempt_id: firstAttemptId,
+        fixed: ['t1'],
+        missed: [],
+        passed: 20,
+        total: 20,
+        accepted: true,
+      }),
+    ).rejects.toThrow(/already completed/i);
+
+    // A rejected candidate with a higher score must NOT clear thrashing status
+    const rejPred = await sim.recordPrediction({
+      run_id: 'run_1',
+      round: 4,
+      problem_id: problemId,
+      what: 'Rejected higher-score candidate',
+      files: ['src/x.ts'],
+      predicted: ['t1'],
+    });
+    const rejOut = await sim.recordOutcome({
+      run_id: 'run_1',
+      problem_id: problemId,
+      attempt_id: rejPred.attempt_id,
+      fixed: [],
+      missed: ['t1'],
+      passed: 15,
+      total: 20,
+      accepted: false,
+    });
+    expect(rejOut.thrashing).toBe(true);
+    expect(rejOut.status).toBe('thrashing');
+    sync.close();
+  });
+
+  it('test_init_and_carry_over_do_not_overwrite_malformed_run_file_on_disk', async () => {
+    const { dir, sync, sim } = setup();
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+
+    const brokenRunPath = path.join(dir, 'sim', 'runs', 'broken_run.md');
+    fs.writeFileSync(brokenRunPath, '---\nid: [broken\n---\nHuman notes to preserve\n', 'utf8');
+
+    await expect(
+      sim.initRun({ run_id: 'broken_run', domain: 'coding', benchmark: 'tb4', policy_model: 'gemini-2.5-pro' }),
+    ).rejects.toThrow(/already exists/i);
+    expect(fs.readFileSync(brokenRunPath, 'utf8')).toContain('Human notes to preserve');
+
+    await sim.initRun({ run_id: 'good_src', domain: 'coding', benchmark: 'tb2.1', policy_model: 'claude-opus-4' });
+    await expect(
+      sim.carryOver({
+        source_run_id: 'good_src',
+        target_run_id: 'broken_run',
+        domain: 'coding',
+        benchmark: 'tb4',
+        policy_model: 'gemini-2.5-pro',
+      }),
+    ).rejects.toThrow(/already exists/i);
+    expect(fs.readFileSync(brokenRunPath, 'utf8')).toContain('Human notes to preserve');
+    sync.close();
+  });
 });

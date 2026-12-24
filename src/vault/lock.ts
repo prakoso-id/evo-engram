@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -17,8 +18,9 @@ function sleep(ms: number): Promise<void> {
 
 /**
  * Execute `fn` while holding an exclusive cross-process lockfile
- * (`<vault>/.index/vault.lock`). Automatically recovers stale locks older
- * than `staleMs` (default 10s).
+ * (`<vault>/.index/vault.lock`). Uses an owner token so `finally` never
+ * deletes a lock reclaimed by another process, and atomically renames stale
+ * locks (> `staleMs`, default 10s) before unlinking to prevent TOCTOU races.
  */
 export async function withVaultLock<T>(
   vaultPath: string,
@@ -32,6 +34,7 @@ export async function withVaultLock<T>(
   const lockDir = path.join(vaultPath, '.index');
   fs.mkdirSync(lockDir, { recursive: true });
   const lockPath = path.join(lockDir, 'vault.lock');
+  const ownerToken = `${process.pid}:${crypto.randomBytes(8).toString('hex')}`;
 
   const deadline = Date.now() + timeoutMs;
   let acquired = false;
@@ -41,7 +44,7 @@ export async function withVaultLock<T>(
     try {
       const fd = fs.openSync(lockPath, 'wx');
       try {
-        fs.writeFileSync(fd, `${process.pid}:${Date.now()}\n`, 'utf8');
+        fs.writeFileSync(fd, `${ownerToken}\n`, 'utf8');
       } finally {
         fs.closeSync(fd);
       }
@@ -50,11 +53,18 @@ export async function withVaultLock<T>(
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code !== 'EEXIST') throw err;
 
-      // Check for stale lock
+      // Check for stale lock safely via atomic rename-then-unlink
       try {
         const stat = fs.statSync(lockPath);
         if (Date.now() - stat.mtimeMs >= staleMs) {
-          fs.rmSync(lockPath, { force: true });
+          const claimPath = `${lockPath}.stale.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+          try {
+            fs.renameSync(lockPath, claimPath);
+            // Only the single process that won renameSync deletes the claimed stale file
+            fs.rmSync(claimPath, { force: true });
+          } catch {
+            // Another process already claimed or released the lock
+          }
           continue;
         }
       } catch {
@@ -76,9 +86,12 @@ export async function withVaultLock<T>(
     return await fn();
   } finally {
     try {
-      fs.rmSync(lockPath, { force: true });
+      const current = fs.readFileSync(lockPath, 'utf8').trim();
+      if (current === ownerToken) {
+        fs.rmSync(lockPath, { force: true });
+      }
     } catch {
-      // ignore release failure
+      // Lock already removed or unreadable
     }
   }
 }

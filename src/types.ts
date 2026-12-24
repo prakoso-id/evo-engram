@@ -6,7 +6,8 @@ export const SafeIdSchema = z
   .string()
   .min(1)
   .max(128)
-  .regex(/^[a-zA-Z0-9._-]+$/, 'Identifier must match /^[a-zA-Z0-9._-]+$/');
+  .regex(/^[a-zA-Z0-9._-]+$/, 'Identifier must match /^[a-zA-Z0-9._-]+$/')
+  .refine((v) => v !== '.' && v !== '..', 'Identifier cannot be "." or ".."');
 
 // ---- Task Memory Types ----
 

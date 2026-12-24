@@ -338,4 +338,63 @@ describe('Task 1: Vault Markdown, Lock & SQLite Sync', () => {
     expect(ran).toBe('recovered');
     expect(fs.existsSync(lockPath)).toBe(false);
   });
+
+  it('test_invalid_kind_edit_removes_stale_index_row', () => {
+    const vault = makeVault();
+    const sync = new VaultSync(vault);
+    sync.ensureLayout();
+
+    const memPath = path.join(vault, 'memories', 'general', 'mem_stale111-test.md');
+    atomicWriteFile(
+      memPath,
+      serializeMarkdownDoc(
+        {
+          id: 'mem_stale111',
+          kind: 'memory',
+          category: 'general',
+          importance: 0.8,
+          usage_count: 0,
+          helpful_count: 0,
+          unhelpful_count: 0,
+          source: 'direct',
+          role: 'general',
+          tags: ['stale'],
+          archived: false,
+          created_at: '2026-12-24T12:00:00.000Z',
+          last_accessed: '2026-12-24T12:00:00.000Z',
+        },
+        'Initially valid memory.',
+      ),
+    );
+    sync.ensureSynced();
+    expect(sync.db.getMemoryById('mem_stale111')).not.toBeNull();
+
+    // Human edits kind to unsupported value
+    atomicWriteFile(
+      memPath,
+      serializeMarkdownDoc({ id: 'mem_stale111', kind: 'unknown_kind' }, 'Broken kind'),
+    );
+    const future = new Date(Date.now() + 2000);
+    fs.utimesSync(memPath, future, future);
+
+    const warnings = sync.ensureSynced();
+    expect(warnings.some((w) => w.filePath === memPath)).toBe(true);
+    expect(sync.db.getMemoryById('mem_stale111')).toBeNull();
+    sync.close();
+  });
+
+  it('test_vault_lock_does_not_unlink_lock_reclaimed_by_another_owner', async () => {
+    const vault = makeVault();
+    const lockPath = path.join(vault, '.index', 'vault.lock');
+
+    await withVaultLock(vault, () => {
+      // Simulate another process reclaiming the lock with a different owner token
+      fs.writeFileSync(lockPath, 'other-owner-token:999999\n', 'utf8');
+    });
+
+    // Our finally block must NOT delete another owner's lockfile
+    expect(fs.existsSync(lockPath)).toBe(true);
+    expect(fs.readFileSync(lockPath, 'utf8')).toContain('other-owner-token');
+    fs.rmSync(lockPath, { force: true });
+  });
 });

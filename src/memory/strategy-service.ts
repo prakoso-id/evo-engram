@@ -114,12 +114,20 @@ export class StrategyService {
     const ftsHits = this.sync.db.searchStrategies(query, limit * 3);
     const all = ftsHits.length > 0 ? ftsHits : this.sync.db.getAllStrategies().map((r) => ({ record: r, bm25: 0 }));
 
+    let maxAbsBm25 = 0;
+    for (const entry of all) {
+      if (entry.bm25 < 0 && Math.abs(entry.bm25) > maxAbsBm25) {
+        maxAbsBm25 = Math.abs(entry.bm25);
+      }
+    }
+
     const ranked = all
       .filter((entry) => !domain || entry.record.domain === domain || entry.record.domain === 'general')
       .map((entry) => {
-        const bm25Norm = entry.bm25 < 0 ? 1 / (1 + Math.abs(entry.bm25)) : 0;
+        const bm25Norm =
+          entry.bm25 < 0 && maxAbsBm25 > 0 ? Math.abs(entry.bm25) / maxAbsBm25 : 0;
         const sim = textSimilarity(query, `${entry.record.pattern} ${entry.record.evidence}`);
-        const textRelevance = Math.max(bm25Norm, sim);
+        const textRelevance = bm25Norm > 0 ? 0.7 * bm25Norm + 0.3 * sim : sim;
         const score = 0.6 * textRelevance + 0.4 * entry.record.effectiveness;
         return { ...entry.record, score };
       });
