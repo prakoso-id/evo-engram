@@ -648,7 +648,7 @@ export class SimService {
 
   getRun(runId: string): { run: SimRunRecord; problems: SimProblemRecord[] } {
     SafeIdSchema.parse(runId);
-    this.sync.ensureSynced();
+    this.sync.ensureSyncedRead();
     const run = this.sync.db.getSimRun(runId);
     if (!run) {
       throw new Error(`SIM run not found: ${runId}`);
@@ -658,12 +658,12 @@ export class SimService {
   }
 
   listRuns(): SimRunRecord[] {
-    this.sync.ensureSynced();
+    this.sync.ensureSyncedRead();
     return this.sync.db.getAllSimRuns();
   }
 
   getPendingAttemptsCount(): number {
-    this.sync.ensureSynced();
+    this.sync.ensureSyncedRead();
     const all = this.sync.db.getAllSimProblems(false);
     let count = 0;
     for (const p of all) {
@@ -675,10 +675,43 @@ export class SimService {
   }
 
   getThrashingProblems(): Array<{ run_id: string; problem_id: string; name: string }> {
-    this.sync.ensureSynced();
-    return this.sync.db
-      .getAllSimProblems(false)
-      .filter((p) => p.status === 'thrashing')
+    this.sync.ensureSyncedRead();
+    const runs = this.sync.db.getAllSimRuns();
+    const allProblems = this.sync.db.getAllSimProblems(false);
+
+    const childrenByRun = new Map<string, SimRunRecord[]>();
+    for (const run of runs) {
+      if (run.carried_from) {
+        const list = childrenByRun.get(run.carried_from.arm) ?? [];
+        list.push(run);
+        childrenByRun.set(run.carried_from.arm, list);
+      }
+    }
+
+    const problemByKey = new Map<string, SimProblemRecord>();
+    for (const p of allProblems) {
+      problemByKey.set(`${p.run_id}:${p.id}`, p);
+    }
+
+    const hasResolvedDescendant = (
+      runId: string,
+      problemId: string,
+      visited = new Set<string>(),
+    ): boolean => {
+      const children = childrenByRun.get(runId) ?? [];
+      for (const child of children) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        const canonicalId = child.aliases[problemId] ?? problemId;
+        const childProb = problemByKey.get(`${child.id}:${canonicalId}`);
+        if (childProb?.status === 'resolved') return true;
+        if (hasResolvedDescendant(child.id, canonicalId, visited)) return true;
+      }
+      return false;
+    };
+
+    return allProblems
+      .filter((p) => p.status === 'thrashing' && !hasResolvedDescendant(p.run_id, p.id))
       .map((p) => ({ run_id: p.run_id, problem_id: p.id, name: p.name }));
   }
 

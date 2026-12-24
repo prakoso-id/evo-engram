@@ -264,7 +264,11 @@ describe('13 Minor Polish Fixes', () => {
   it('#13: dangling --vault throws explicit error and dist/index.js is executable', () => {
     expect(() => resolveVaultPath(['node', 'evo-engram', '--vault'], {}, '/tmp')).toThrow(/--vault/i);
     expect(() => resolveVaultPath(['node', 'evo-engram', '--vault', '--other'], {}, '/tmp')).toThrow(/--vault/i);
-    const stat = fs.statSync(path.join(repoRoot, 'dist', 'index.js'));
-    expect((stat.mode & 0o111) !== 0).toBe(true);
+    const binPath = path.join(repoRoot, 'dist', 'index.js');
+    expect(fs.readFileSync(binPath, 'utf8').startsWith('#!/usr/bin/env node')).toBe(true);
+    if (process.platform !== 'win32') {
+      const stat = fs.statSync(binPath);
+      expect((stat.mode & 0o111) !== 0).toBe(true);
+    }
   });
 });

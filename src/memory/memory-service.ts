@@ -25,6 +25,7 @@ import {
   computeCompositeScore,
   computeConfidence,
   estimateTokens,
+  hasCriticalTokenConflict,
   inferTaskType,
   passesImportanceFilter,
   textSimilarity,
@@ -32,6 +33,7 @@ import {
 import { StrategyService } from './strategy-service.js';
 
 export interface MemoryStoreInput {
+  id?: string;
   content?: string;
   category?: MemoryCategory;
   importance?: number;
@@ -47,6 +49,7 @@ export interface MemoryStoreInput {
 export interface MemoryStoreResult {
   stored: boolean;
   id?: string;
+  updated?: boolean;
   existing_id?: string;
   reason?: string;
   archived?: boolean;
@@ -102,6 +105,81 @@ export class MemoryService {
 
       const now = new Date().toISOString();
 
+      // Explicit in-place update of an existing memory
+      if (input.id) {
+        const existing = this.sync.db.getMemoryById(input.id);
+        if (!existing) {
+          throw new Error(`Memory not found: ${input.id}`);
+        }
+        const raw = fs.readFileSync(existing.file_path, 'utf8');
+        const parsed = parseMarkdownDoc<Record<string, unknown>>(raw);
+
+        const nextContent = input.content?.trim() || existing.content;
+        const nextCategory: MemoryCategory = input.category ?? existing.category;
+        const nextImportance = input.importance ?? existing.importance;
+        const nextSource: MemorySource = input.source ?? existing.source;
+        const nextRole: AgentRole = input.role ?? existing.role;
+        const nextTags =
+          input.tags !== undefined
+            ? Array.from(new Set(input.tags.map((t) => t.trim()).filter(Boolean)))
+            : existing.tags;
+        const nextAliases =
+          input.aliases !== undefined
+            ? Array.from(new Set(input.aliases.map((a) => a.trim()).filter(Boolean)))
+            : (existing.aliases ?? []);
+        const nextRelated =
+          input.related_ids !== undefined
+            ? Array.from(
+                new Set(
+                  input.related_ids
+                    .map((r) => r.trim())
+                    .filter((r) => Boolean(r) && r !== existing.id),
+                ),
+              )
+            : (existing.related_ids ?? []);
+        const nextArchived = input.archived ?? existing.archived;
+
+        const updatedFm: Record<string, unknown> = {
+          ...parsed.frontmatter,
+          id: existing.id,
+          kind: 'memory',
+          category: nextCategory,
+          importance: nextImportance,
+          source: nextSource,
+          role: nextRole,
+          tags: nextTags,
+          archived: nextArchived,
+          last_accessed: now,
+        };
+        if (nextAliases.length > 0) {
+          updatedFm.aliases = nextAliases;
+        } else {
+          delete updatedFm.aliases;
+        }
+        if (nextRelated.length > 0) {
+          updatedFm.related_ids = nextRelated;
+        } else {
+          delete updatedFm.related_ids;
+        }
+
+        const targetPath =
+          nextCategory === existing.category
+            ? existing.file_path
+            : path.join(
+                this.sync.vaultPath,
+                'memories',
+                nextCategory,
+                `${existing.id}-${slugify(nextContent)}.md`,
+              );
+
+        atomicWriteFile(targetPath, serializeMarkdownDoc(updatedFm, nextContent));
+        if (targetPath !== existing.file_path && fs.existsSync(existing.file_path)) {
+          fs.rmSync(existing.file_path, { force: true });
+        }
+        this.sync.ensureSynced();
+        return { stored: true, id: existing.id, updated: true, archived: nextArchived };
+      }
+
       // Archive / unarchive existing memory
       if (input.archive_id) {
         const existing = this.sync.db.getMemoryById(input.archive_id);
@@ -149,7 +227,10 @@ export class MemoryService {
           : this.sync.db.getAllMemories({ category, includeArchived: false }).slice(0, 25);
 
       for (const candidate of candidates) {
-        if (textSimilarity(content, candidate.content) >= NOVELTY_THRESHOLD) {
+        if (
+          textSimilarity(content, candidate.content) >= NOVELTY_THRESHOLD &&
+          !hasCriticalTokenConflict(content, candidate.content)
+        ) {
           const raw = fs.readFileSync(candidate.file_path, 'utf8');
           const parsed = parseMarkdownDoc<Record<string, unknown>>(raw);
           const mergedTags = Array.from(new Set([...candidate.tags, ...tags]));
@@ -209,7 +290,7 @@ export class MemoryService {
    * Pure read: never modifies Markdown files on disk.
    */
   async query(input: MemoryQueryInput): Promise<MemoryQueryResult> {
-    this.sync.ensureSynced();
+    this.sync.ensureSyncedRead();
 
     const taskType: TaskType = input.task_type ?? inferTaskType(input.query);
     const maxTokens = input.max_tokens ?? 2048;

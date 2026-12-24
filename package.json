@@ -1,6 +1,6 @@
 {
   "name": "evo-engram",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "Local-first universal MCP memory server combining plain Markdown vaults, cognitive memory scoring, and Self-Improvement Memory (SIM / CRSI)",
   "type": "module",
   "license": "MIT",

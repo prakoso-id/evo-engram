@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -8,6 +9,54 @@ import { createEvoEngramServer } from './mcp/server.js';
 import { ServerModeSchema, type ServerMode } from './types.js';
 
 const log = createLogger('cli');
+
+function readPackageVersion(): string {
+  try {
+    const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json');
+    const raw = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
+    return raw.version ?? '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+}
+
+export const PACKAGE_VERSION = readPackageVersion();
+
+const HELP_TEXT = `evo-engram v${PACKAGE_VERSION}
+Local-first universal MCP memory server (Plain Markdown + SQLite FTS5 + SIM/CRSI)
+
+Usage:
+  evo-engram [--vault <path>] [--mode <full|general>]
+  evo-engram init-rules [--target <agents|claude|cursor|all>] [--mode <full|general>] [--dir <path>]
+  evo-engram --help | -h
+  evo-engram --version | -v
+
+Options:
+  --vault <path>          Markdown vault directory (default: ./.evo-engram or $EVO_ENGRAM_VAULT)
+  --mode <full|general>   Toolset mode: "full" (14 tools + SIM/CRSI) or "general" (6 cognitive tools)
+  --help, -h              Show this help message and exit
+  --version, -v           Print version and exit
+
+Environment Variables:
+  EVO_ENGRAM_VAULT        Default vault path when --vault is omitted
+  EVO_ENGRAM_MODE         Default mode ("full" or "general") when --mode is omitted
+  EVO_ENGRAM_LOG_LEVEL    Stderr pino log level (default: "warn")
+`;
+
+export function handleCliMetaFlags(argv: string[] = process.argv): {
+  handled: boolean;
+  output?: string;
+  exitCode?: number;
+} {
+  const args = argv.slice(2);
+  if (args.includes('--version') || args.includes('-v')) {
+    return { handled: true, output: `evo-engram v${PACKAGE_VERSION}\n`, exitCode: 0 };
+  }
+  if (args.includes('--help') || args.includes('-h')) {
+    return { handled: true, output: HELP_TEXT, exitCode: 0 };
+  }
+  return { handled: false };
+}
 
 /**
  * Resolve vault path with priority:
@@ -131,6 +180,12 @@ function runInitRulesCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string
 }
 
 export async function main(): Promise<void> {
+  const meta = handleCliMetaFlags(process.argv);
+  if (meta.handled) {
+    if (meta.output) process.stdout.write(meta.output);
+    return;
+  }
+
   if (process.argv[2] === 'init-rules') {
     runInitRulesCommand(process.argv, process.env, process.cwd());
     return;

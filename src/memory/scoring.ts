@@ -68,6 +68,55 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return union === 0 ? 0 : intersection / union;
 }
 
+const NEGATION_TOKENS = new Set([
+  'not',
+  'never',
+  'no',
+  'none',
+  'without',
+  'disable',
+  'disabled',
+  'off',
+  'false',
+  'jangan',
+  'tidak',
+  'bukan',
+  'tanpa',
+  'gak',
+  'enggak',
+]);
+
+function setsEqual(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+/**
+ * Guard against false-positive novelty deduplication when two sentences share
+ * nearly identical wording (>= 0.85 similarity) yet differ in numbers/versions
+ * ("PostgreSQL 15" vs "PostgreSQL 16") or negation polarity ("enable" vs "do not enable").
+ */
+export function hasCriticalTokenConflict(a: string, b: string): boolean {
+  const numsA = new Set(a.match(/\d+(?:\.\d+)*/g) ?? []);
+  const numsB = new Set(b.match(/\d+(?:\.\d+)*/g) ?? []);
+  if ((numsA.size > 0 || numsB.size > 0) && !setsEqual(numsA, numsB)) {
+    return true;
+  }
+
+  const wordsA = tokenize(a);
+  const wordsB = tokenize(b);
+  const negA = new Set([...wordsA].filter((w) => NEGATION_TOKENS.has(w)));
+  const negB = new Set([...wordsB].filter((w) => NEGATION_TOKENS.has(w)));
+  if (!setsEqual(negA, negB)) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Average of normalized token Jaccard and character-bigram Jaccard in [0, 1].
  */

@@ -9,18 +9,47 @@ export interface VaultLockOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-const DEFAULT_STALE_MS = 10_000;
+const DEFAULT_STALE_MS = 60_000;
 const DEFAULT_POLL_MS = 15;
+const MIN_DEAD_PID_GRACE_MS = 20;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function parseOwnerPid(lockPath: string): number | null {
+  try {
+    const raw = fs.readFileSync(lockPath, 'utf8').trim();
+    const sep = raw.indexOf(':');
+    if (sep <= 0) return null;
+    const pidStr = raw.slice(0, sep);
+    if (!/^\d+$/.test(pidStr)) return null;
+    const pid = Number.parseInt(pidStr, 10);
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function isPidAlive(pid: number): boolean {
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    // EPERM means the process exists under a different OS user
+    return code === 'EPERM';
+  }
+}
+
 /**
  * Execute `fn` while holding an exclusive cross-process lockfile
- * (`<vault>/.index/vault.lock`). Uses an owner token so `finally` never
- * deletes a lock reclaimed by another process, and atomically renames stale
- * locks (> `staleMs`, default 10s) before unlinking to prevent TOCTOU races.
+ * (`<vault>/.index/vault.lock`). Uses an owner token (`<pid>:<nonce>`) so:
+ *   1. Crashed owner processes (`ESRCH` on `process.kill(pid, 0)`) are reclaimed
+ *      immediately without waiting for `staleMs`.
+ *   2. Alive processes performing heavy writes are protected up to `staleMs` (60s default).
+ *   3. `finally` never unlinks a lock reclaimed by another process.
  */
 export async function withVaultLock<T>(
   vaultPath: string,
@@ -53,14 +82,17 @@ export async function withVaultLock<T>(
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code !== 'EEXIST') throw err;
 
-      // Check for stale lock safely via atomic rename-then-unlink
+      // Check for dead owner PID or stale lock safely via atomic rename-then-unlink
       try {
         const stat = fs.statSync(lockPath);
-        if (Date.now() - stat.mtimeMs >= staleMs) {
+        const ageMs = Date.now() - stat.mtimeMs;
+        const ownerPid = ageMs >= MIN_DEAD_PID_GRACE_MS ? parseOwnerPid(lockPath) : null;
+        const ownerDead = ownerPid !== null && !isPidAlive(ownerPid);
+
+        if (ownerDead || ageMs >= staleMs) {
           const claimPath = `${lockPath}.stale.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
           try {
             fs.renameSync(lockPath, claimPath);
-            // Only the single process that won renameSync deletes the claimed stale file
             fs.rmSync(claimPath, { force: true });
           } catch {
             // Another process already claimed or released the lock

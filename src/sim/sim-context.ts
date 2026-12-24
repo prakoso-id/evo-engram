@@ -100,7 +100,6 @@ function renderProblemBlock(
       lines.push(formatAttemptFull(a));
     }
   } else {
-    // compact summary of attempts
     const latestTwo = visible.slice(-2);
     if (visible.length > 2) {
       lines.push(`  - _(${visible.length - 2} earlier attempt(s) summarized)_`);
@@ -119,6 +118,26 @@ function renderProblemBlock(
   }
 
   return lines.join('\n');
+}
+
+function clampTextToMaxTokens(text: string, maxTokens: number): string {
+  if (estimateTokens(text) <= maxTokens) return text;
+  const maxChars = Math.max(16, maxTokens * 4);
+  if (text.length <= maxChars) return text;
+  const suffix = '\n...(truncated)';
+  return `${text.slice(0, Math.max(0, maxChars - suffix.length)).trimEnd()}${suffix}`;
+}
+
+function selectPreamble(run: SimRunRecord, fullPreamble: string, maxTokens: number): { text: string; compact: boolean } {
+  if (estimateTokens(fullPreamble) <= Math.floor(maxTokens * 0.7)) {
+    return { text: fullPreamble, compact: false };
+  }
+  const compact = [
+    `# SIM Context — Run \`${run.id}\` (${run.domain}/${run.benchmark}/${run.policy_model})`,
+    '_Guidance: Apply Appendix D.2 SIM rules; check provenance & avoid thrashing._',
+    '## Recorded Harness Problems',
+  ].join('\n');
+  return { text: compact, compact: true };
 }
 
 export function buildSimContext(sim: SimService, input: SimContextInput): SimContextResult {
@@ -141,7 +160,7 @@ export function buildSimContext(sim: SimService, input: SimContextInput): SimCon
   const runHeader = runHeaderLines.join('\n');
 
   if (mode === 'none') {
-    const context = `${runHeader}\n\n_SIM disabled (mode: none)._`;
+    const context = clampTextToMaxTokens(`${runHeader}\n\n_SIM disabled (mode: none)._`, maxTokens);
     return {
       context,
       mode,
@@ -153,87 +172,120 @@ export function buildSimContext(sim: SimService, input: SimContextInput): SimCon
   }
 
   const guidance = formatGuidanceBlock();
-  const preamble = `${runHeader}\n\n${guidance}\n\n## Recorded Harness Problems`;
+  const fullPreamble = `${runHeader}\n\n${guidance}\n\n## Recorded Harness Problems`;
 
   if (problems.length === 0) {
-    const context = `${preamble}\n\n_No problems recorded in this run yet._`;
+    const chosen = selectPreamble(run, fullPreamble, maxTokens);
+    const context = clampTextToMaxTokens(
+      `${chosen.text}\n\n_No problems recorded in this run yet._`,
+      maxTokens,
+    );
     return {
       context,
       mode,
       estimated_tokens: estimateTokens(context),
-      compressed: false,
+      compressed: chosen.compact,
       problem_count: 0,
       thrashing_problems: [],
     };
   }
 
   const reverseAliases = getReverseAliases(run.aliases);
+  const chosenPreamble = selectPreamble(run, fullPreamble, maxTokens);
+  let preamble = chosenPreamble.text;
+  let compressed = chosenPreamble.compact;
 
-  if (mode === 'problem_only') {
-    const blocks = problems.map((p) =>
-      renderProblemBlock(p, reverseAliases.get(p.id) ?? [], 'problem_only', false),
-    );
-    const context = `${preamble}\n\n${blocks.join('\n\n')}`;
-    return {
-      context,
-      mode,
-      estimated_tokens: estimateTokens(context),
-      compressed: false,
-      problem_count: problems.length,
-      thrashing_problems: thrashingProblems,
-    };
-  }
-
-  // mode === 'full': render all untruncated first (faithful to paper §3.2)
-  const fullBlocks = problems.map((p) => ({
+  const initialRenderMode = mode === 'problem_only' ? 'problem_only' : 'full';
+  const blocks = problems.map((p) => ({
     problem: p,
     priority: priorityScore(p, run),
-    level: 'full' as 'full' | 'compact' | 'problem_only',
-    rendered: renderProblemBlock(p, reverseAliases.get(p.id) ?? [], 'full', includeRejected),
+    omitted: false,
+    rendered: renderProblemBlock(
+      p,
+      reverseAliases.get(p.id) ?? [],
+      initialRenderMode,
+      mode === 'problem_only' ? false : includeRejected,
+    ),
   }));
 
-  const assemble = () => `${preamble}\n\n${fullBlocks.map((b) => b.rendered).join('\n\n')}`;
+  const assemble = () => {
+    const activeBlocks = blocks.filter((b) => !b.omitted).map((b) => b.rendered);
+    const omittedCount = blocks.length - activeBlocks.length;
+    const parts = [preamble];
+    if (activeBlocks.length > 0) {
+      parts.push(activeBlocks.join('\n\n'));
+    }
+    if (omittedCount > 0) {
+      parts.push(`_(+${omittedCount} lower-priority problem(s) omitted to fit max_tokens=${maxTokens})_`);
+    }
+    return parts.join('\n\n');
+  };
+
   let assembled = assemble();
   let tokens = estimateTokens(assembled);
-  let compressed = false;
 
   if (tokens > maxTokens) {
-    // Compress lowest-priority entries first: full -> compact -> problem_only
-    const orderByLowestPriority = [...fullBlocks].sort((a, b) => a.priority - b.priority);
+    const orderByLowestPriority = [...blocks].sort((a, b) => a.priority - b.priority);
 
-    for (const item of orderByLowestPriority) {
-      if (tokens <= maxTokens) break;
-      const compactText = renderProblemBlock(
-        item.problem,
-        reverseAliases.get(item.problem.id) ?? [],
-        'compact',
-        includeRejected,
-      );
-      if (compactText.length < item.rendered.length) {
-        item.level = 'compact';
-        item.rendered = compactText;
-        compressed = true;
-        assembled = assemble();
-        tokens = estimateTokens(assembled);
+    if (mode === 'full') {
+      // Pass 1: downgrade full -> compact
+      for (const item of orderByLowestPriority) {
+        if (tokens <= maxTokens) break;
+        const compactText = renderProblemBlock(
+          item.problem,
+          reverseAliases.get(item.problem.id) ?? [],
+          'compact',
+          includeRejected,
+        );
+        if (compactText.length < item.rendered.length) {
+          item.rendered = compactText;
+          compressed = true;
+          assembled = assemble();
+          tokens = estimateTokens(assembled);
+        }
       }
+
+      // Pass 2: downgrade compact -> problem_only (non-thrashing first, then thrashing if still needed)
+      for (const allowThrashing of [false, true]) {
+        for (const item of orderByLowestPriority) {
+          if (tokens <= maxTokens) break;
+          if (!allowThrashing && item.problem.status === 'thrashing') continue;
+          const minText = renderProblemBlock(
+            item.problem,
+            reverseAliases.get(item.problem.id) ?? [],
+            'problem_only',
+            false,
+          );
+          if (minText.length < item.rendered.length) {
+            item.rendered = minText;
+            compressed = true;
+            assembled = assemble();
+            tokens = estimateTokens(assembled);
+          }
+        }
+      }
+    }
+
+    // Pass 3: switch to compact preamble if needed, then omit lowest-priority blocks until under budget
+    if (tokens > maxTokens && !chosenPreamble.compact) {
+      preamble = selectPreamble(run, fullPreamble, Math.floor(maxTokens * 0.5)).text;
+      compressed = true;
+      assembled = assemble();
+      tokens = estimateTokens(assembled);
     }
 
     for (const item of orderByLowestPriority) {
       if (tokens <= maxTokens) break;
-      if (item.problem.status === 'thrashing') continue; // keep thrashing details visible
-      const minText = renderProblemBlock(
-        item.problem,
-        reverseAliases.get(item.problem.id) ?? [],
-        'problem_only',
-        false,
-      );
-      if (minText.length < item.rendered.length) {
-        item.level = 'problem_only';
-        item.rendered = minText;
-        compressed = true;
-        assembled = assemble();
-        tokens = estimateTokens(assembled);
-      }
+      item.omitted = true;
+      compressed = true;
+      assembled = assemble();
+      tokens = estimateTokens(assembled);
+    }
+
+    if (tokens > maxTokens) {
+      assembled = clampTextToMaxTokens(assembled, maxTokens);
+      tokens = estimateTokens(assembled);
+      compressed = true;
     }
   }
 

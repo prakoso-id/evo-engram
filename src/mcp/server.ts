@@ -58,7 +58,7 @@ export function createEvoEngramServer(
 
   const server = new McpServer({
     name: 'evo-engram',
-    version: '0.2.0',
+    version: '1.0.0',
   });
 
   // =========================================================================
@@ -67,8 +67,9 @@ export function createEvoEngramServer(
 
   server.tool(
     'memory_store',
-    'Store a fact, preference, or technical note in Markdown + SQLite FTS5 (porter stemming + write filter + novelty dedup), or archive/unarchive an existing memory. Supply conceptual tags, synonym aliases (e.g. aliases:["login","auth","session"] for OAuth notes), and related_ids to enable zero-embedding semantic & 1-hop graph recall.',
+    'Store a fact, preference, or technical note in Markdown + SQLite FTS5 (porter stemming + write filter + novelty dedup), update an existing memory in-place by id, or archive/unarchive by archive_id. Supply conceptual tags, synonym aliases (e.g. aliases:["login","auth","session"] for OAuth notes), and related_ids to enable zero-embedding semantic & 1-hop graph recall.',
     {
+      id: safeIdSchema('Existing memory ID to update in-place').optional(),
       content: z.string().min(1).optional(),
       category: MemoryCategorySchema.optional(),
       importance: z.number().min(0).max(1).optional(),
@@ -191,7 +192,7 @@ export function createEvoEngramServer(
     },
     async (args) => {
       try {
-        const warnings = args.rebuild_index ? sync.rebuildIndex() : sync.ensureSynced();
+        const warnings = args.rebuild_index ? sync.rebuildIndex() : sync.ensureSyncedRead();
         return jsonResult({
           mode,
           vault_path: sync.vaultPath,
@@ -211,7 +212,7 @@ export function createEvoEngramServer(
   // =========================================================================
 
   server.resource('vault-summary', 'engram://vault/summary', async (uri) => {
-    const warnings = sync.ensureSynced();
+    const warnings = sync.ensureSyncedRead();
     const payload = {
       mode,
       vault_path: sync.vaultPath,
