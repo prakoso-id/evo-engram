@@ -216,11 +216,20 @@ export async function main(): Promise<void> {
   await server.connect(transport);
 }
 
-const isEntrypoint =
-  process.argv[1] !== undefined &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+function isMainModule(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return (
+      path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
+    );
+  }
+}
 
-if (isEntrypoint) {
+if (isMainModule()) {
   main().catch((err) => {
     log.fatal({ err }, 'evo-engram server failed');
     process.exit(1);

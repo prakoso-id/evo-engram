@@ -52,7 +52,7 @@ npm run build
 #### 1. Claude Code
 
 ```bash
-claude mcp add evo-engram -- node /absolute/path/to/evo-engram/dist/index.js --vault ./.evo-engram
+claude mcp add evo-engram -- npx -y evo-engram --vault ./.evo-engram
 ```
 
 Or in `.mcp.json` / `--mcp-config`:
@@ -61,12 +61,8 @@ Or in `.mcp.json` / `--mcp-config`:
 {
   "mcpServers": {
     "evo-engram": {
-      "command": "node",
-      "args": [
-        "/absolute/path/to/evo-engram/dist/index.js",
-        "--vault",
-        "/path/to/your-project/.evo-engram"
-      ]
+      "command": "npx",
+      "args": ["-y", "evo-engram", "--vault", "./.evo-engram"]
     }
   }
 }
@@ -75,7 +71,7 @@ Or in `.mcp.json` / `--mcp-config`:
 #### 2. OpenCode (`v2.3+`)
 
 ```bash
-opencode mcp add evo-engram -- node /absolute/path/to/evo-engram/dist/index.js --vault ./.evo-engram
+opencode mcp add evo-engram -- npx -y evo-engram --vault ./.evo-engram
 ```
 
 Or in `opencode.json`:
@@ -86,12 +82,7 @@ Or in `opencode.json`:
     "servers": {
       "evo-engram": {
         "type": "local",
-        "command": [
-          "node",
-          "/absolute/path/to/evo-engram/dist/index.js",
-          "--vault",
-          "./.evo-engram"
-        ]
+        "command": ["npx", "-y", "evo-engram", "--vault", "./.evo-engram"]
       }
     }
   }
@@ -112,18 +103,14 @@ and `.agents/plugins/evo-engram/mcp_config.json`:
 {
   "mcpServers": {
     "evo-engram": {
-      "command": "node",
-      "args": [
-        "/absolute/path/to/evo-engram/dist/index.js",
-        "--vault",
-        "/path/to/your-project/.evo-engram"
-      ]
+      "command": "npx",
+      "args": ["-y", "evo-engram", "--vault", "./.evo-engram"]
     }
   }
 }
 ```
 
-**Global (all projects):** add the same `mcpServers` block to `~/.gemini/config/mcp_config.json`, or run `agy mcp add evo-engram node /absolute/path/to/evo-engram/dist/index.js --vault ~/.evo-engram`.
+**Global (all projects):** add the same `mcpServers` block to `~/.gemini/config/mcp_config.json`, or run `agy mcp add evo-engram npx -y evo-engram --vault ~/.evo-engram`.
 
 #### 4. Cursor / Windsurf / Gemini CLI / Codex
 
@@ -133,12 +120,8 @@ Add the standard `mcpServers` block to your client's MCP config (`~/.cursor/mcp.
 {
   "mcpServers": {
     "evo-engram": {
-      "command": "node",
-      "args": [
-        "/absolute/path/to/evo-engram/dist/index.js",
-        "--vault",
-        "/path/to/your-project/.evo-engram"
-      ]
+      "command": "npx",
+      "args": ["-y", "evo-engram", "--vault", "/path/to/your-project/.evo-engram"]
     }
   }
 }
@@ -154,10 +137,10 @@ MCP servers are passive tools — to make any coding agent (local or cloud) quer
 
 ```bash
 # Generates/updates AGENTS.md, CLAUDE.md, and .cursorrules in one command
-node /path/to/evo-engram/dist/index.js init-rules --target all --mode full
+npx -y evo-engram init-rules --target all --mode full
 
 # Or for general non-coding projects (Cognitive Memory only)
-node /path/to/evo-engram/dist/index.js init-rules --target agents,claude --mode general
+npx -y evo-engram init-rules --target agents,claude --mode general
 ```
 
 ### Optional: Claude Code `SessionStart` Hook (`.claude/settings.json`)
