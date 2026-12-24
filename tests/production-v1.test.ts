@@ -119,13 +119,15 @@ describe('Production Readiness v1.0 Fixes', () => {
     expect(normal.handled).toBe(false);
 
     // Regression test: invoking via a symlink (as npx / node_modules/.bin/evo-engram does) MUST trigger main()!
-    const dir = makeVault();
-    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-    const symlinkBin = path.join(dir, 'evo-engram-bin');
-    fs.symlinkSync(path.join(repoRoot, 'dist', 'index.js'), symlinkBin);
-    const res = spawnSync(process.execPath, [symlinkBin, '--version'], { encoding: 'utf8' });
-    expect(res.status).toBe(0);
-    expect(res.stdout.trim()).toMatch(/^evo-engram v\d+\.\d+\.\d+$/);
+    if (process.platform !== 'win32') {
+      const dir = makeVault();
+      const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+      const symlinkBin = path.join(dir, 'evo-engram-bin');
+      fs.symlinkSync(path.join(repoRoot, 'dist', 'index.js'), symlinkBin);
+      const res = spawnSync(process.execPath, [symlinkBin, '--version'], { encoding: 'utf8' });
+      expect(res.status).toBe(0);
+      expect(res.stdout.trim()).toMatch(/^evo-engram v\d+\.\d+\.\d+$/);
+    }
   });
 
   it('#3a: sim_get_context strictly enforces max_tokens in full, problem_only, and 128-token floor', async () => {

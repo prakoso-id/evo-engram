@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanupTempVault, createTempVault } from './helpers.js';
 import { VaultSync } from '../src/vault/sync.js';
@@ -51,8 +51,8 @@ describe('Task 8: Multi-Process Concurrency & Stdio Framing', () => {
 
     const workers = Array.from({ length: 4 }, (_, idx) => {
       const script = `
-        import { VaultSync } from ${JSON.stringify(distSync)};
-        import { SimService } from ${JSON.stringify(distSimService)};
+        import { VaultSync } from ${JSON.stringify(pathToFileURL(distSync).href)};
+        import { SimService } from ${JSON.stringify(pathToFileURL(distSimService).href)};
         const sync = new VaultSync(${JSON.stringify(vault)});
         const sim = new SimService(sync);
         const res = await sim.recordPrediction({

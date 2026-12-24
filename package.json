@@ -29,7 +29,7 @@
     "local-llm"
   ],
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.15.0"
   },
   "bin": {
     "evo-engram": "./dist/index.js"

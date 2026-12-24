@@ -27,7 +27,7 @@ Most AI memory systems force a bad trade-off:
 
 ## Quick Start (30 Seconds)
 
-**Prerequisite:** Node.js **v24+** recommended (also compatible with **v22.13+**; uses built-in `node:sqlite` with FTS5 — no C++ native build step. On Node 22.x, pass `--no-warnings` to `node` if your MCP client surfaces `stderr` experimental banners).
+**Prerequisite:** Node.js **v24+** recommended (also compatible with **v22.15+**; uses built-in `node:sqlite` with FTS5 — no C++ native build step. On Node 22.x, pass `--no-warnings` to `node` if your MCP client surfaces `stderr` experimental banners).
 
 ### Server Modes (`--mode full | general`)
 
