@@ -494,22 +494,52 @@ export function renderEvolutionReport(
     return null;
   };
 
-  // Track which resolved descendant problems superseded a parent thrashing problem
+  const findDescendantProblem = (
+    runId: string,
+    problemId: string,
+    visited = new Set<string>(),
+  ): SimProblemRecord | null => {
+    const children = childrenByRun.get(runId) ?? [];
+    for (const child of children) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      const canonicalId = child.aliases[problemId] ?? problemId;
+      const childProb = problemByKey.get(`${child.id}:${canonicalId}`);
+      if (childProb) {
+        return findDescendantProblem(child.id, canonicalId, visited) ?? childProb;
+      }
+      const deeper = findDescendantProblem(child.id, canonicalId, visited);
+      if (deeper) return deeper;
+    }
+    return null;
+  };
+
+  // Track which resolved descendant problems superseded a parent thrashing problem,
+  // and keep Thrashing Alerts + Active Problems focused on the latest non-superseded frontier.
   const priorThrashingByResolvedKey = new Map<string, string[]>();
   const activeThrashing: SimProblemRecord[] = [];
+  const active: SimProblemRecord[] = [];
+
   for (const p of allProblems) {
-    if (p.status !== 'thrashing') continue;
-    const resolvedKey = findResolvedDescendant(p.run_id, p.id);
-    if (resolvedKey) {
-      const sources = priorThrashingByResolvedKey.get(resolvedKey) ?? [];
-      sources.push(p.run_id);
-      priorThrashingByResolvedKey.set(resolvedKey, sources);
-    } else {
-      activeThrashing.push(p);
+    if (p.status === 'thrashing') {
+      const resolvedKey = findResolvedDescendant(p.run_id, p.id);
+      if (resolvedKey) {
+        const sources = priorThrashingByResolvedKey.get(resolvedKey) ?? [];
+        sources.push(p.run_id);
+        priorThrashingByResolvedKey.set(resolvedKey, sources);
+      } else {
+        activeThrashing.push(p);
+      }
+    } else if (p.status === 'active') {
+      // If a descendant run already carries this problem forward (active, thrashing, or resolved),
+      // hide the stale ancestor entry from Active Problems so only the latest frontier appears.
+      const descendant = findDescendantProblem(p.run_id, p.id);
+      if (!descendant) {
+        active.push(p);
+      }
     }
   }
 
-  const active = allProblems.filter((p) => p.status === 'active');
   const resolved = allProblems.filter((p) => p.status === 'resolved');
 
   const formatProbLink = (p: SimProblemRecord, extraNote = '') => {

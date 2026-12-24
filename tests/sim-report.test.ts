@@ -338,4 +338,95 @@ describe('Task 6: Appendix D.3 JSON Transfer & EVOLUTION.md Report', () => {
     expect(report.markdown).toContain('previously thrashing in `run_a`');
     sync.close();
   });
+
+  it('test_evolution_report_excludes_superseded_active_problems_from_parent_runs', async () => {
+    const { dir, sync, sim } = setup();
+    await sim.initRun({ run_id: 'run_1', domain: 'coding', benchmark: 'b1', policy_model: 'opencode/qwen4' });
+    const p1 = await sim.recordPrediction({
+      run_id: 'run_1',
+      round: 1,
+      root_cause: 'Three-bug ledger defect',
+      what: 'Fix bug 1',
+      files: ['app/ledger.mjs'],
+      predicted: ['bug1', 'bug2'],
+    });
+    await sim.recordOutcome({
+      run_id: 'run_1',
+      problem_id: p1.problem_id,
+      attempt_id: p1.attempt_id,
+      fixed: ['bug1'],
+      missed: ['bug2', 'bug3'],
+      passed: 1,
+      total: 3,
+      accepted: true,
+    });
+
+    await sim.carryOver({
+      source_run_id: 'run_1',
+      target_run_id: 'run_2',
+      domain: 'coding',
+      benchmark: 'b1',
+      policy_model: 'claude/qwen4',
+    });
+    const p2 = await sim.recordPrediction({
+      run_id: 'run_2',
+      round: 1,
+      problem_id: 'P1',
+      what: 'Fix bug 2',
+      files: ['app/ledger.mjs'],
+      predicted: ['bug2'],
+    });
+    await sim.recordOutcome({
+      run_id: 'run_2',
+      problem_id: 'P1',
+      attempt_id: p2.attempt_id,
+      fixed: ['bug2'],
+      missed: ['bug3'],
+      passed: 2,
+      total: 3,
+      accepted: true,
+      mark_resolved: false,
+    });
+
+    // While run_2 is still active, only run_2 (not superseded run_1) should appear in Active Problems
+    const midReport = await generateEvolutionReport(sim, dir);
+    const midActive = midReport.markdown.split('## Active Problems')[1]?.split('## Resolved Problems')[0] ?? '';
+    expect(midActive).toContain('run_2');
+    expect(midActive).not.toContain('run_1');
+
+    // Once carried over to run_3 and resolved, Active Problems should be empty
+    await sim.carryOver({
+      source_run_id: 'run_2',
+      target_run_id: 'run_3',
+      domain: 'coding',
+      benchmark: 'b1',
+      policy_model: 'antigravity-cli',
+    });
+    const p3 = await sim.recordPrediction({
+      run_id: 'run_3',
+      round: 1,
+      problem_id: 'P1',
+      what: 'Fix bug 3',
+      files: ['app/ledger.mjs'],
+      predicted: ['bug3'],
+    });
+    await sim.recordOutcome({
+      run_id: 'run_3',
+      problem_id: 'P1',
+      attempt_id: p3.attempt_id,
+      fixed: ['bug3'],
+      missed: [],
+      passed: 3,
+      total: 3,
+      accepted: true,
+    });
+
+    const finalReport = await generateEvolutionReport(sim, dir);
+    const finalActive = finalReport.markdown.split('## Active Problems')[1]?.split('## Resolved Problems')[0] ?? '';
+    expect(finalActive).toContain('_No active problems._');
+    expect(finalActive).not.toContain('run_1');
+    expect(finalActive).not.toContain('run_2');
+    expect(finalReport.markdown).toContain('run_3');
+    sync.close();
+  });
 });

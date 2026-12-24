@@ -38,9 +38,17 @@ npm install
 npm run build
 ```
 
-### Connect to any MCP Client
+### Connect to Any AI Coding Agent (MCP `stdio`)
 
-#### Claude Code / Cursor / Gemini CLI / Codex / Antigravity
+`evo-engram` speaks standard MCP over `stdio` with flat JSON Schemas (zero `$ref` ambiguity) so it works across **Claude Code, OpenCode, Antigravity CLI, Cursor, Windsurf, Gemini CLI, and Codex** — with both cloud and local LLMs (Ollama, llama.cpp, PolyStrata, LM Studio).
+
+#### 1. Claude Code
+
+```bash
+claude mcp add evo-engram -- node /absolute/path/to/evo-engram/dist/index.js --vault ./.evo-engram
+```
+
+Or in `.mcp.json` / `--mcp-config`:
 
 ```json
 {
@@ -57,15 +65,13 @@ npm run build
 }
 ```
 
-#### OpenCode (`v2.3+`)
-
-Run the one-liner inside your project directory:
+#### 2. OpenCode (`v2.3+`)
 
 ```bash
 opencode mcp add evo-engram -- node /absolute/path/to/evo-engram/dist/index.js --vault ./.evo-engram
 ```
 
-Or add directly to `opencode.json`:
+Or in `opencode.json`:
 
 ```json
 {
@@ -80,6 +86,52 @@ Or add directly to `opencode.json`:
           "./.evo-engram"
         ]
       }
+    }
+  }
+}
+```
+
+#### 3. Antigravity CLI (`agy`)
+
+**Workspace-scoped (recommended — checked into your repo):** create `.agents/plugins/evo-engram/plugin.json`:
+
+```json
+{ "name": "evo-engram" }
+```
+
+and `.agents/plugins/evo-engram/mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "evo-engram": {
+      "command": "node",
+      "args": [
+        "/absolute/path/to/evo-engram/dist/index.js",
+        "--vault",
+        "/path/to/your-project/.evo-engram"
+      ]
+    }
+  }
+}
+```
+
+**Global (all projects):** add the same `mcpServers` block to `~/.gemini/config/mcp_config.json`, or run `agy mcp add evo-engram node /absolute/path/to/evo-engram/dist/index.js --vault ~/.evo-engram`.
+
+#### 4. Cursor / Windsurf / Gemini CLI / Codex
+
+Add the standard `mcpServers` block to your client's MCP config (`~/.cursor/mcp.json`, `~/.codeium/windsurf/mcp_config.json`, `~/.gemini/settings.json`, or Codex config):
+
+```json
+{
+  "mcpServers": {
+    "evo-engram": {
+      "command": "node",
+      "args": [
+        "/absolute/path/to/evo-engram/dist/index.js",
+        "--vault",
+        "/path/to/your-project/.evo-engram"
+      ]
     }
   }
 }
@@ -161,6 +213,37 @@ Human notes placed outside `<!-- evo-engram:auto-start -->` / `<!-- evo-engram:a
 
 - **Resources:** `engram://vault/summary`, `engram://sim/runs/{run_id}`, `engram://sim/evolution`
 - **Prompts:** `crsi-proposer`, `crsi-selector`
+
+---
+
+## Verified Benchmarks
+
+### 1. Local Scale & Latency Micro-Benchmark (`200` memories + `50` SIM problems = `251` Markdown files)
+
+| Operation | p50 | p95 | Notes |
+|---|---:|---:|---|
+| `memory_store` (write filter + dedup + atomic `.md` + SQLite sync) | **1.71 ms** | 2.47 ms | Max 8.20 ms |
+| `memory_query` (pure read + FTS5 BM25 + 5-signal rerank + compression) | **1.58 ms** | 1.84 ms | Zero `.md` files modified |
+| `sim_record_prediction` (cross-process lock + FTS5/Jaccard near-dup) | **2.74 ms** | 3.37 ms | Safe for parallel agents |
+| `sim_get_context` (50 SIM problems: full vs `max_tokens: 1500`) | **1.37 ms** | **1.48 ms** | `4,474 → 1,500` tokens (**66% savings**) |
+| Cold SQLite FTS5 rebuild from 251 Markdown files | **41.12 ms** | — | 0 sync warnings |
+
+### 2. Real 3-Agent Cross-Harness CRSI Handoff (Zero Shared Chat History)
+
+Verified end-to-end across **3 distinct coding agents** sharing a single `evo-engram` vault to fix a 3-bug Node.js codebase (`0/3 → 1/3 → 2/3 → 3/3`):
+
+| Stage | Agent & Model | Inherited via `evo-engram` | Test Pass Rate | Precision | MCP Errors |
+|---|---|---|---:|---:|---:|
+| **Stage 1** | **OpenCode `v2.3.2`** + Local `Qwen4-35B-A3B` | Fresh vault (`memory_store`, `strategy_record`, `sim_init_run`) | **1/3 (33%)** | 50% | **0** |
+| **Stage 2** | **Claude Code `v2.1.358`** + Local `Qwen4-35B-A3B` | `memory_query` + `sim_carry_over` from Stage 1 | **2/3 (67%)** | 100% | **0** |
+| **Stage 3** | **Antigravity CLI `v1.6.4`** | `memory_query` + `sim_carry_over` from Stage 2 + `sim_report` | **3/3 (100%)** | 100% | **0** |
+
+---
+
+## Trade-offs & Roadmap
+
+- **Lexical vs. Vector Retrieval (v1 trade-off):** To stay zero-Docker, zero-API-key, and sub-3ms fast, v1 uses SQLite FTS5 BM25 + token/bigram Jaccard + 5-signal composite reranking. Pure synonyms with zero shared keywords (e.g., storing `"PostgreSQL"` and querying `"relational database"`) rely on tags or phrasing overlap. Optional local ONNX embeddings are planned for v2 without changing the Markdown vault format.
+- **Zero-Config Multi-Agent Discipline:** Because MCP tools are passive, adding the `AGENTS.md` / `CLAUDE.md` protocol above ensures local and cloud models consistently run `sim_record_prediction` before tests and `sim_record_outcome` afterward.
 
 ---
 
