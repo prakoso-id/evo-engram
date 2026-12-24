@@ -40,7 +40,7 @@ npm run build
 
 ### Connect to any MCP Client
 
-Add `evo-engram` to your MCP configuration (works identically for **Claude Code**, **Cursor**, **Gemini CLI**, **Codex**, and **Antigravity**):
+#### Claude Code / Cursor / Gemini CLI / Codex / Antigravity
 
 ```json
 {
@@ -57,7 +57,51 @@ Add `evo-engram` to your MCP configuration (works identically for **Claude Code*
 }
 ```
 
+#### OpenCode (`v2.3+`)
+
+Run the one-liner inside your project directory:
+
+```bash
+opencode mcp add evo-engram -- node /absolute/path/to/evo-engram/dist/index.js --vault ./.evo-engram
+```
+
+Or add directly to `opencode.json`:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "evo-engram": {
+        "type": "local",
+        "command": [
+          "node",
+          "/absolute/path/to/evo-engram/dist/index.js",
+          "--vault",
+          "./.evo-engram"
+        ]
+      }
+    }
+  }
+}
+```
+
 Vault path priority: `--vault <path>` > `EVO_ENGRAM_VAULT` env var > `<cwd>/.evo-engram`.
+
+---
+
+## Auto-Use Protocol (`AGENTS.md` / `CLAUDE.md`)
+
+MCP servers are passive tools — to make your coding agent (local or cloud) use `evo-engram` automatically on every session without manual reminders, copy this block into your project's `AGENTS.md` or `CLAUDE.md`:
+
+```markdown
+## Persistent Memory & Self-Improvement (`evo-engram` MCP)
+- **Session start:** Call `memory_query` for the current task (and `sim_get_context` if an active SIM run exists) before proposing architectural changes or debugging recurring failures.
+- **When debugging / iterating on a harness or workflow:**
+  1. Call `sim_record_prediction` *before* running tests/evals (cite an existing `problem_id` or open a new `root_cause`; merge if `similar_problems` flags a duplicate).
+  2. Run tests/verification, then call `sim_record_outcome` with observed `fixed`, `missed`, `regressed`, `passed/total`, and `accepted`.
+  3. Never repeat a direction flagged with `ANTI-THRASHING WARNING` without fundamentally revising the root cause.
+- **Session end:** Store durable architectural facts/preferences with `memory_store`, reinforce reusable lessons with `strategy_record`, and refresh `EVOLUTION.md` via `sim_report` after SIM milestones.
+```
 
 ---
 

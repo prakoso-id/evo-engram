@@ -6,9 +6,9 @@ import {
   AgentRoleSchema,
   MemoryCategorySchema,
   MemorySourceSchema,
-  SafeIdSchema,
   StrategyDomainSchema,
   TaskTypeSchema,
+  safeIdSchema,
 } from '../types.js';
 import { VaultSync } from '../vault/sync.js';
 import { StrategyService } from '../memory/strategy-service.js';
@@ -70,7 +70,7 @@ export function createEvoEngramServer(vaultPath: string): {
       source: MemorySourceSchema.optional(),
       role: AgentRoleSchema.optional(),
       tags: z.array(z.string()).optional(),
-      archive_id: SafeIdSchema.optional(),
+      archive_id: safeIdSchema('Existing memory ID to archive or unarchive').optional(),
       archived: z.boolean().optional(),
     },
     async (args) => {
@@ -112,7 +112,7 @@ export function createEvoEngramServer(vaultPath: string): {
       items: z
         .array(
           z.object({
-            memory_id: SafeIdSchema,
+            memory_id: safeIdSchema('Memory ID to rate'),
             helpful: z.boolean(),
           }),
         )
@@ -129,9 +129,9 @@ export function createEvoEngramServer(vaultPath: string): {
 
   server.tool(
     'strategy_record',
-    'Create a reusable behavioral strategy or update an existing strategy via EMA reinforcement (alpha=0.2).',
+    'Create a reusable behavioral strategy or update an existing strategy via EMA reinforcement (alpha=0.2). Use after learning a repeatable workflow or coding lesson.',
     {
-      id: SafeIdSchema.optional(),
+      id: safeIdSchema('Existing strategy ID to update via EMA').optional(),
       pattern: z.string().min(1).optional(),
       evidence: z.string().optional(),
       domain: StrategyDomainSchema.optional(),
@@ -148,13 +148,13 @@ export function createEvoEngramServer(vaultPath: string): {
 
   server.tool(
     'conflict_manage',
-    'Create a hypothesis from conflicting memories, add supporting evidence (open -> leaning -> resolved), or resolve manually.',
+    'Create a hypothesis from two conflicting memories, add supporting evidence (open -> leaning -> resolved), or resolve a contradiction manually.',
     {
       action: z.enum(['create', 'add_evidence', 'resolve']),
-      conflict_id: SafeIdSchema.optional(),
+      conflict_id: safeIdSchema('Existing conflict/hypothesis ID (for add_evidence or resolve)').optional(),
       topic: z.string().min(1).optional(),
-      memory_id_a: SafeIdSchema.optional(),
-      memory_id_b: SafeIdSchema.optional(),
+      memory_id_a: safeIdSchema('First conflicting memory ID (for create)').optional(),
+      memory_id_b: safeIdSchema('Second conflicting memory ID (for create, distinct from memory_id_a)').optional(),
       stance_a: z.string().optional(),
       stance_b: z.string().optional(),
       perspective_index: z.number().int().min(0).optional(),
@@ -198,9 +198,9 @@ export function createEvoEngramServer(vaultPath: string): {
 
   server.tool(
     'sim_init_run',
-    'Initialize a fresh Self-Improvement Memory (SIM) run for a (domain, benchmark, policy_model) setting.',
+    'Initialize a fresh Self-Improvement Memory (SIM / CRSI) run for a (domain, benchmark, policy_model) setting.',
     {
-      run_id: SafeIdSchema,
+      run_id: safeIdSchema('Unique SIM run identifier (alphanumeric, ., _, -)'),
       domain: z.string().min(1),
       benchmark: z.string().min(1),
       policy_model: z.string().min(1),
@@ -218,8 +218,8 @@ export function createEvoEngramServer(vaultPath: string): {
     'sim_carry_over',
     'Transfer an existing SIM run (problems, full attempt history, aliases, next_id; statuses reset to active) into a new target run for cross-dataset or cross-model CRSI.',
     {
-      source_run_id: SafeIdSchema,
-      target_run_id: SafeIdSchema,
+      source_run_id: safeIdSchema('Existing source SIM run ID to copy from'),
+      target_run_id: safeIdSchema('New target SIM run ID to create'),
       domain: z.string().min(1),
       benchmark: z.string().min(1),
       policy_model: z.string().min(1),
@@ -237,7 +237,7 @@ export function createEvoEngramServer(vaultPath: string): {
     'sim_get_context',
     'Render SIM prompt context with the verbatim 8 Appendix D.2 guidance rules, supporting ablation modes (full | problem_only | none), token budgeting, and anti-thrashing alerts.',
     {
-      run_id: SafeIdSchema,
+      run_id: safeIdSchema('SIM run ID to render context for'),
       mode: z.enum(['full', 'problem_only', 'none']).optional(),
       max_tokens: z.number().int().min(128).max(64000).optional(),
       include_rejected: z.boolean().optional(),
@@ -253,12 +253,12 @@ export function createEvoEngramServer(vaultPath: string): {
 
   server.tool(
     'sim_record_prediction',
-    'Pre-evaluation: record a pending edit attempt (what, files, predicted tasks) under an existing problem_id or new root_cause; returns near-duplicate merge suggestions.',
+    'Pre-evaluation SIM step: record a pending edit attempt (what, files, predicted tasks) under an existing problem_id or new root_cause; returns near-duplicate merge suggestions.',
     {
-      run_id: SafeIdSchema,
+      run_id: safeIdSchema('SIM run ID'),
       round: z.number().int().min(0),
       sample: z.number().int().min(0).optional(),
-      problem_id: SafeIdSchema.optional(),
+      problem_id: safeIdSchema('Existing problem ID (e.g. P1); omit to match/open by root_cause').optional(),
       root_cause: z.string().min(1).optional(),
       what: z.string().min(1),
       files: z.array(z.string()).default([]),
@@ -275,11 +275,11 @@ export function createEvoEngramServer(vaultPath: string): {
 
   server.tool(
     'sim_record_outcome',
-    'Post-evaluation: record observed outcomes (fixed, missed, regressed, passed/total, accepted) for a pending attempt; computes prediction precision and anti-thrashing state.',
+    'Post-evaluation SIM step: record observed outcomes (fixed, missed, regressed, passed/total, accepted) for a pending attempt; computes prediction precision and anti-thrashing state.',
     {
-      run_id: SafeIdSchema,
-      problem_id: SafeIdSchema,
-      attempt_id: SafeIdSchema,
+      run_id: safeIdSchema('SIM run ID'),
+      problem_id: safeIdSchema('Problem ID (e.g. P1)'),
+      attempt_id: safeIdSchema('Pending attempt ID returned by sim_record_prediction'),
       fixed: z.array(z.string()).default([]),
       missed: z.array(z.string()).default([]),
       regressed: z.array(z.string()).optional(),
@@ -301,9 +301,9 @@ export function createEvoEngramServer(vaultPath: string): {
     'sim_merge_problems',
     'Merge a duplicate SIM problem into a target problem without dropping attempt history, updating transitive aliases.',
     {
-      run_id: SafeIdSchema,
-      source_problem_id: SafeIdSchema,
-      target_problem_id: SafeIdSchema,
+      run_id: safeIdSchema('SIM run ID'),
+      source_problem_id: safeIdSchema('Duplicate problem ID to merge away (e.g. P2)'),
+      target_problem_id: safeIdSchema('Canonical target problem ID to keep (e.g. P1)'),
     },
     async (args) => {
       try {
@@ -319,11 +319,11 @@ export function createEvoEngramServer(vaultPath: string): {
     'Export a SIM run to Appendix D.3 JSON (strict or with _evo extensions) or import an inline Appendix D.3 JSON payload into the vault.',
     {
       action: z.enum(['export', 'import']),
-      run_id: SafeIdSchema,
+      run_id: safeIdSchema('SIM run ID to export or create on import'),
       include_extensions: z.boolean().optional(),
       include_rejected: z.boolean().optional(),
       save_to_vault: z.boolean().optional(),
-      payload: z.unknown().optional(),
+      payload: z.record(z.string(), z.unknown()).describe('Inline Appendix D.3 JSON object (required when action is import)').optional(),
       domain: z.string().min(1).optional(),
       benchmark: z.string().min(1).optional(),
       policy_model: z.string().min(1).optional(),
@@ -447,7 +447,7 @@ export function createEvoEngramServer(vaultPath: string): {
     'crsi-proposer',
     'Prompt template for the CRSI Proposer role with injected SIM context and verbatim 8 Appendix D.2 guidance rules.',
     {
-      run_id: SafeIdSchema,
+      run_id: safeIdSchema('SIM run ID'),
       mode: z.enum(['full', 'problem_only', 'none']).optional(),
       max_tokens: z.string().optional(),
     },
@@ -476,7 +476,7 @@ export function createEvoEngramServer(vaultPath: string): {
     'crsi-selector',
     'Prompt template for the CRSI Selector role with injected SIM context for candidate screening and outcome recording.',
     {
-      run_id: SafeIdSchema,
+      run_id: safeIdSchema('SIM run ID'),
       max_tokens: z.string().optional(),
     },
     async (args) => {

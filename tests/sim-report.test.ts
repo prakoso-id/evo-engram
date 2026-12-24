@@ -276,4 +276,66 @@ describe('Task 6: Appendix D.3 JSON Transfer & EVOLUTION.md Report', () => {
     expect(fs.readFileSync(brokenPath, 'utf8')).toContain('Keep me');
     sync.close();
   });
+
+  it('test_evolution_report_excludes_superseded_thrashing_resolved_in_child_run', async () => {
+    const { dir, sync, sim } = setup();
+    await sim.initRun({ run_id: 'run_a', domain: 'coding', benchmark: 'b1', policy_model: 'qwen4' });
+
+    let probId = '';
+    for (let r = 1; r <= 3; r++) {
+      const pred = await sim.recordPrediction({
+        run_id: 'run_a',
+        round: r,
+        ...(probId ? { problem_id: probId } : { root_cause: 'Stuck verifier loop' }),
+        what: `Try ${r}`,
+        files: ['src/runner.ts'],
+        predicted: ['t2'],
+      });
+      probId = pred.problem_id;
+      await sim.recordOutcome({
+        run_id: 'run_a',
+        problem_id: probId,
+        attempt_id: pred.attempt_id,
+        fixed: [],
+        missed: ['t2'],
+        passed: 10,
+        total: 20,
+        accepted: true,
+      });
+    }
+
+    await sim.carryOver({
+      source_run_id: 'run_a',
+      target_run_id: 'run_b',
+      domain: 'coding',
+      benchmark: 'b2',
+      policy_model: 'gemini-2.5-pro',
+    });
+
+    const predB = await sim.recordPrediction({
+      run_id: 'run_b',
+      round: 1,
+      problem_id: 'P1',
+      what: 'Structured JSON gate',
+      files: ['src/runner.ts'],
+      predicted: ['t2'],
+    });
+    await sim.recordOutcome({
+      run_id: 'run_b',
+      problem_id: 'P1',
+      attempt_id: predB.attempt_id,
+      fixed: ['t2'],
+      missed: [],
+      passed: 18,
+      total: 20,
+      accepted: true,
+    });
+
+    const report = await generateEvolutionReport(sim, dir);
+    const thrashSection = report.markdown.split('## Thrashing Alerts')[1]?.split('## Active Problems')[0] ?? '';
+    expect(thrashSection).toContain('_No active thrashing problems._');
+    expect(thrashSection).not.toContain('run_a');
+    expect(report.markdown).toContain('previously thrashing in `run_a`');
+    sync.close();
+  });
 });

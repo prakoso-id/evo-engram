@@ -461,14 +461,61 @@ export function renderEvolutionReport(
     }
   }
 
-  const thrashing = allProblems.filter((p) => p.status === 'thrashing');
+  // Build parent -> child run lineage map to identify thrashing problems superseded & resolved in descendant runs
+  const childrenByRun = new Map<string, SimRunRecord[]>();
+  const runById = new Map<string, SimRunRecord>();
+  for (const run of runs) {
+    runById.set(run.id, run);
+    if (run.carried_from) {
+      const list = childrenByRun.get(run.carried_from.arm) ?? [];
+      list.push(run);
+      childrenByRun.set(run.carried_from.arm, list);
+    }
+  }
+
+  const problemByKey = new Map<string, SimProblemRecord>();
+  for (const p of allProblems) {
+    problemByKey.set(`${p.run_id}:${p.id}`, p);
+  }
+
+  const findResolvedDescendant = (runId: string, problemId: string, visited = new Set<string>()): string | null => {
+    const children = childrenByRun.get(runId) ?? [];
+    for (const child of children) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      const canonicalId = child.aliases[problemId] ?? problemId;
+      const childProb = problemByKey.get(`${child.id}:${canonicalId}`);
+      if (childProb?.status === 'resolved') {
+        return `${child.id}:${canonicalId}`;
+      }
+      const deeper = findResolvedDescendant(child.id, canonicalId, visited);
+      if (deeper) return deeper;
+    }
+    return null;
+  };
+
+  // Track which resolved descendant problems superseded a parent thrashing problem
+  const priorThrashingByResolvedKey = new Map<string, string[]>();
+  const activeThrashing: SimProblemRecord[] = [];
+  for (const p of allProblems) {
+    if (p.status !== 'thrashing') continue;
+    const resolvedKey = findResolvedDescendant(p.run_id, p.id);
+    if (resolvedKey) {
+      const sources = priorThrashingByResolvedKey.get(resolvedKey) ?? [];
+      sources.push(p.run_id);
+      priorThrashingByResolvedKey.set(resolvedKey, sources);
+    } else {
+      activeThrashing.push(p);
+    }
+  }
+
   const active = allProblems.filter((p) => p.status === 'active');
   const resolved = allProblems.filter((p) => p.status === 'resolved');
 
-  const formatProbLink = (p: SimProblemRecord) => {
+  const formatProbLink = (p: SimProblemRecord, extraNote = '') => {
     const rel = path.relative(absVault, p.file_path).replace(/\\/g, '/');
     const cleanName = escapeMarkdownLinkText(p.name);
-    return `- [\`${p.run_id}\` / **${p.id}** — ${cleanName}](${rel}) (${p.attempts.filter((a) => a.status === 'completed').length} completed attempts)`;
+    return `- [\`${p.run_id}\` / **${p.id}** — ${cleanName}](${rel}) (${p.attempts.filter((a) => a.status === 'completed').length} completed attempts)${extraNote}`;
   };
 
   const mdSections: string[] = [
@@ -486,15 +533,23 @@ export function renderEvolutionReport(
     '',
     '## Thrashing Alerts',
     '',
-    ...(thrashing.length > 0 ? thrashing.map(formatProbLink) : ['_No thrashing problems detected._']),
+    ...(activeThrashing.length > 0
+      ? activeThrashing.map((p) => formatProbLink(p))
+      : ['_No active thrashing problems._']),
     '',
     '## Active Problems',
     '',
-    ...(active.length > 0 ? active.map(formatProbLink) : ['_No active problems._']),
+    ...(active.length > 0 ? active.map((p) => formatProbLink(p)) : ['_No active problems._']),
     '',
     '## Resolved Problems',
     '',
-    ...(resolved.length > 0 ? resolved.map(formatProbLink) : ['_No resolved problems yet._']),
+    ...(resolved.length > 0
+      ? resolved.map((p) => {
+          const prior = priorThrashingByResolvedKey.get(`${p.run_id}:${p.id}`);
+          const note = prior && prior.length > 0 ? ` *(previously thrashing in ${prior.map((r) => `\`${r}\``).join(', ')})*` : '';
+          return formatProbLink(p, note);
+        })
+      : ['_No resolved problems yet._']),
     '',
   ];
 

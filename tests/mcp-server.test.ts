@@ -79,6 +79,29 @@ describe('Task 7: MCP Server (14 Tools, 3 Resources, 2 Prompts) & CLI', () => {
     await cleanup();
   });
 
+  it('test_all_tool_schemas_have_zero_json_schema_refs_and_typed_id_strings', async () => {
+    const { client, cleanup } = await connectClient();
+    const { tools } = await client.listTools();
+
+    for (const tool of tools) {
+      const serialized = JSON.stringify(tool.inputSchema);
+      expect(serialized, `Tool ${tool.name} inputSchema must not contain $ref`).not.toContain('"$ref"');
+    }
+
+    const byName = new Map(tools.map((t) => [t.name, t.inputSchema as { properties?: Record<string, { type?: string }> }]));
+    expect(byName.get('sim_carry_over')?.properties?.source_run_id?.type).toBe('string');
+    expect(byName.get('sim_carry_over')?.properties?.target_run_id?.type).toBe('string');
+    expect(byName.get('sim_merge_problems')?.properties?.source_problem_id?.type).toBe('string');
+    expect(byName.get('sim_merge_problems')?.properties?.target_problem_id?.type).toBe('string');
+    expect(byName.get('sim_record_outcome')?.properties?.problem_id?.type).toBe('string');
+    expect(byName.get('sim_record_outcome')?.properties?.attempt_id?.type).toBe('string');
+    expect(byName.get('sim_record_prediction')?.properties?.problem_id?.type).toBe('string');
+    expect(byName.get('conflict_manage')?.properties?.memory_id_a?.type).toBe('string');
+    expect(byName.get('conflict_manage')?.properties?.memory_id_b?.type).toBe('string');
+
+    await cleanup();
+  });
+
   it('test_end_to_end_cross_model_crsi_and_task_memory_flow', async () => {
     const { client, cleanup } = await connectClient();
 
