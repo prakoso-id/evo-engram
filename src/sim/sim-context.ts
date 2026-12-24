@@ -92,7 +92,9 @@ function renderProblemBlock(
   const visible = includeRejected ? completed : accepted;
 
   if (visible.length === 0) {
-    lines.push('  - _No completed accepted attempts yet._');
+    lines.push(
+      includeRejected ? '  - _No completed attempts yet._' : '  - _No completed accepted attempts yet._',
+    );
   } else if (mode === 'full') {
     for (const a of visible) {
       lines.push(formatAttemptFull(a));
@@ -111,7 +113,7 @@ function renderProblemBlock(
   if (!includeRejected && rejected.length > 0) {
     const briefDirs = rejected
       .slice(-2)
-      .map((r) => `R${r.round}: "${r.what.slice(0, 48)}"`)
+      .map((r) => `R${r.round}: "${r.what.replace(/\s+/g, ' ').trim().slice(0, 48)}"`)
       .join('; ');
     lines.push(`  - _Note: ${rejected.length} rejected direction(s) already tried (${briefDirs})._`);
   }

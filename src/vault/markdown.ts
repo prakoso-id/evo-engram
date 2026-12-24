@@ -77,9 +77,10 @@ export function patchAutoSection(
   }
 
   const startIdx = existingBody.indexOf(AUTO_START);
-  const endIdx = existingBody.indexOf(AUTO_END);
+  const endIdx =
+    startIdx !== -1 ? existingBody.indexOf(AUTO_END, startIdx + AUTO_START.length) : -1;
 
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+  if (startIdx !== -1 && endIdx !== -1) {
     const before = existingBody.slice(0, startIdx);
     const after = existingBody.slice(endIdx + AUTO_END.length);
     return `${before}${block}${after}`.trim();

@@ -20,12 +20,17 @@ export function resolveVaultPath(
 ): string {
   for (let i = 2; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === '--vault' && argv[i + 1]) {
-      return path.resolve(cwd, argv[i + 1]!);
+    if (arg === '--vault') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error('--vault requires a path argument');
+      }
+      return path.resolve(cwd, next);
     }
     if (arg.startsWith('--vault=')) {
       const val = arg.slice('--vault='.length);
-      if (val) return path.resolve(cwd, val);
+      if (!val) throw new Error('--vault= requires a non-empty path argument');
+      return path.resolve(cwd, val);
     }
   }
 

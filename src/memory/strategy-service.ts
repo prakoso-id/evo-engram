@@ -93,12 +93,18 @@ export class StrategyService {
         `${id}-${slugify(pattern)}.md`,
       );
 
+      const initialEffectiveness =
+        typeof input.effective === 'boolean'
+          ? Number(((1 - EMA_ALPHA) * 0.5 + EMA_ALPHA * (input.effective ? 1.0 : 0.0)).toFixed(6))
+          : 0.5;
+      const initialUsageCount = typeof input.effective === 'boolean' ? 1 : 0;
+
       const frontmatter = {
         id,
         kind: 'strategy',
         domain,
-        effectiveness: 0.5,
-        usage_count: 0,
+        effectiveness: initialEffectiveness,
+        usage_count: initialUsageCount,
         created_at: now,
         last_validated: now,
       };

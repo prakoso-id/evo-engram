@@ -85,6 +85,9 @@ export class ConflictService {
         if (!topic || !input.memory_id_a || !input.memory_id_b) {
           throw new Error('create requires topic, memory_id_a, and memory_id_b');
         }
+        if (input.memory_id_a === input.memory_id_b) {
+          throw new Error('memory_id_a and memory_id_b must be distinct memories');
+        }
         const memA = this.sync.db.getMemoryById(input.memory_id_a);
         const memB = this.sync.db.getMemoryById(input.memory_id_b);
         const stanceA = input.stance_a?.trim() || memA?.content.slice(0, 160) || input.memory_id_a;
@@ -131,6 +134,9 @@ export class ConflictService {
       let resolution: string | null = existing.resolution;
 
       if (input.action === 'add_evidence') {
+        if (existing.status === 'resolved') {
+          throw new Error(`Conflict ${existing.id} is already resolved and cannot accept new evidence`);
+        }
         const idx = input.perspective_index;
         if (idx === undefined || idx < 0 || idx >= perspectives.length) {
           throw new Error(`Invalid perspective_index: ${idx}`);
@@ -142,7 +148,7 @@ export class ConflictService {
 
         const next = evaluateStatus(perspectives);
         status = next.status;
-        if (next.resolution) resolution = next.resolution;
+        resolution = next.resolution;
       } else if (input.action === 'resolve') {
         status = 'resolved';
         resolution = input.resolution?.trim() || 'Resolved manually';

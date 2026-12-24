@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -109,87 +110,95 @@ export async function exportSimJson(
   const includeExt = input.include_extensions ?? false;
   const includeRejected = input.include_rejected ?? false;
 
-  const { run } = sim.getRun(input.run_id);
-  const problems = sim.getSync().db.getSimProblems(run.id, includeExt);
+  const buildPayload = (): AppendixD3Json => {
+    const { run } = sim.getRun(input.run_id);
+    const problems = sim.getSync().db.getSimProblems(run.id, includeExt);
 
-  const exportedProblems: AppendixD3Problem[] = problems.map((p) => {
-    const filteredAttempts = p.attempts.filter(
-      (a) => a.status === 'completed' && (includeRejected || a.accepted),
-    );
-    const attempts: AppendixD3Attempt[] = filteredAttempts.map((a) => {
-      const base: AppendixD3Attempt = {
-        round: a.round,
-        sample: a.sample,
-        accepted: a.accepted,
-        backfilled: a.backfilled,
-        what: a.what,
-        files: [...a.files],
-        predicted: [...a.predicted],
-        fixed: [...a.fixed],
-        missed: [...a.missed],
-        passed: a.passed,
-        total: a.total,
-        domain: a.domain,
-        benchmark: a.benchmark,
-        policy_model: a.policy_model,
+    const exportedProblems: AppendixD3Problem[] = problems.map((p) => {
+      const filteredAttempts = p.attempts.filter(
+        (a) => a.status === 'completed' && (includeRejected || a.accepted),
+      );
+      const attempts: AppendixD3Attempt[] = filteredAttempts.map((a) => {
+        const base: AppendixD3Attempt = {
+          round: a.round,
+          sample: a.sample,
+          accepted: a.accepted,
+          backfilled: a.backfilled,
+          what: a.what,
+          files: [...a.files],
+          predicted: [...a.predicted],
+          fixed: [...a.fixed],
+          missed: [...a.missed],
+          passed: a.passed,
+          total: a.total,
+          domain: a.domain,
+          benchmark: a.benchmark,
+          policy_model: a.policy_model,
+        };
+        if (includeExt) {
+          base._evo = {
+            attempt_id: a.attempt_id,
+            regressed: [...a.regressed],
+            timestamp: a.timestamp,
+          };
+        }
+        return base;
+      });
+
+      const prob: AppendixD3Problem = {
+        id: p.id,
+        name: p.name,
+        opened_round: p.opened_round,
+        attempts,
       };
       if (includeExt) {
-        base._evo = {
-          attempt_id: a.attempt_id,
-          regressed: [...a.regressed],
-          timestamp: a.timestamp,
+        prob._evo = {
+          status: p.status,
+          merged_into: p.merged_into,
         };
       }
-      return base;
+      return prob;
     });
 
-    const prob: AppendixD3Problem = {
-      id: p.id,
-      name: p.name,
-      opened_round: p.opened_round,
-      attempts,
+    const payload: AppendixD3Json = {
+      next_id: run.next_id,
+      carried_from: run.carried_from
+        ? includeExt
+          ? { ...run.carried_from }
+          : {
+              arm: run.carried_from.arm,
+              domain: run.carried_from.domain,
+              into: run.carried_from.into,
+            }
+        : null,
+      aliases: { ...run.aliases },
+      problems: exportedProblems,
     };
+
     if (includeExt) {
-      prob._evo = {
-        status: p.status,
-        merged_into: p.merged_into,
+      payload._evo = {
+        run_meta: {
+          domain: run.domain,
+          benchmark: run.benchmark,
+          policy_model: run.policy_model,
+        },
       };
     }
-    return prob;
-  });
 
-  const payload: AppendixD3Json = {
-    next_id: run.next_id,
-    carried_from: run.carried_from
-      ? includeExt
-        ? { ...run.carried_from }
-        : {
-            arm: run.carried_from.arm,
-            domain: run.carried_from.domain,
-            into: run.carried_from.into,
-          }
-      : null,
-    aliases: { ...run.aliases },
-    problems: exportedProblems,
+    return payload;
   };
 
-  if (includeExt) {
-    payload._evo = {
-      run_meta: {
-        domain: run.domain,
-        benchmark: run.benchmark,
-        policy_model: run.policy_model,
-      },
-    };
-  }
-
-  let savedPath: string | undefined;
   if (input.save_to_vault) {
-    savedPath = path.join(path.resolve(vaultPath), 'sim', 'exports', `${run.id}.json`);
-    atomicWriteFile(savedPath, `${JSON.stringify(payload, null, 2)}\n`);
+    const absVault = path.resolve(vaultPath);
+    return withVaultLock(absVault, () => {
+      const payload = buildPayload();
+      const savedPath = path.join(absVault, 'sim', 'exports', `${input.run_id}.json`);
+      atomicWriteFile(savedPath, `${JSON.stringify(payload, null, 2)}\n`);
+      return { payload, saved_path: savedPath };
+    });
   }
 
-  return savedPath ? { payload, saved_path: savedPath } : { payload };
+  return { payload: buildPayload() };
 }
 
 export async function importSimJson(
@@ -306,13 +315,190 @@ function sanitizeMermaidLabel(text: string): string {
   return text
     .replace(/[\r\n]+/g, ' ')
     .replace(/"/g, "'")
-    .replace(/[[\]()]/g, ' ')
+    .replace(/[[\]()#;{}<>]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 function mermaidNodeId(raw: string): string {
-  return `n_${raw.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+  const safe = raw.replace(/[^a-zA-Z0-9_]/g, '_');
+  const hash = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 6);
+  return `n_${safe}_${hash}`;
+}
+
+function escapeMarkdownTableCell(text: string): string {
+  return text.replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|').trim();
+}
+
+function escapeMarkdownLinkText(text: string): string {
+  return text.replace(/[\r\n]+/g, ' ').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+}
+
+/**
+ * Pure read-only renderer for EVOLUTION.md (no lock, no disk write).
+ */
+export function renderEvolutionReport(
+  sim: SimService,
+  vaultPath: string,
+): { markdown: string; scorecard: ModelScorecardEntry[] } {
+  const sync = sim.getSync();
+  const absVault = path.resolve(vaultPath);
+  sync.ensureSynced();
+
+  const runs = sync.db.getAllSimRuns();
+  const allProblems = sync.db.getAllSimProblems(false);
+
+  const seenAttempts = new Set<string>();
+  const modelMap = new Map<
+    string,
+    {
+      runs: Set<string>;
+      attempts: number;
+      accepted: number;
+      precisions: number[];
+      fixed: number;
+      missed: number;
+      regressed: number;
+      bestPassRate: number | null;
+    }
+  >();
+
+  const ensureModel = (model: string) => {
+    let entry = modelMap.get(model);
+    if (!entry) {
+      entry = {
+        runs: new Set<string>(),
+        attempts: 0,
+        accepted: 0,
+        precisions: [],
+        fixed: 0,
+        missed: 0,
+        regressed: 0,
+        bestPassRate: null,
+      };
+      modelMap.set(model, entry);
+    }
+    return entry;
+  };
+
+  for (const run of runs) {
+    ensureModel(run.policy_model).runs.add(run.id);
+  }
+
+  for (const prob of allProblems) {
+    for (const a of prob.attempts) {
+      if (a.status !== 'completed') continue;
+      if (seenAttempts.has(a.attempt_id)) continue;
+      seenAttempts.add(a.attempt_id);
+
+      const bucket = ensureModel(a.policy_model);
+      bucket.attempts += 1;
+      if (a.accepted) bucket.accepted += 1;
+      const prec = computePredictionPrecision(a.predicted, a.fixed);
+      if (prec !== null) bucket.precisions.push(prec);
+      bucket.fixed += a.fixed.length;
+      bucket.missed += a.missed.length;
+      bucket.regressed += a.regressed.length;
+      if (a.total > 0) {
+        const rate = a.passed / a.total;
+        bucket.bestPassRate = bucket.bestPassRate === null ? rate : Math.max(bucket.bestPassRate, rate);
+      }
+    }
+  }
+
+  const scorecard: ModelScorecardEntry[] = Array.from(modelMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([model, s]) => ({
+      policy_model: model,
+      runs: s.runs.size,
+      attempts: s.attempts,
+      accepted: s.accepted,
+      acceptance_rate: s.attempts > 0 ? Number((s.accepted / s.attempts).toFixed(4)) : 0,
+      avg_precision:
+        s.precisions.length > 0
+          ? Number((s.precisions.reduce((acc, v) => acc + v, 0) / s.precisions.length).toFixed(4))
+          : null,
+      fixed: s.fixed,
+      missed: s.missed,
+      regressed: s.regressed,
+      best_pass_rate: s.bestPassRate === null ? null : Number(s.bestPassRate.toFixed(4)),
+    }));
+
+  const mermaidLines: string[] = ['```mermaid', 'flowchart LR'];
+  if (runs.length === 0) {
+    mermaidLines.push('  empty["No SIM runs recorded yet"]');
+  } else {
+    for (const run of runs) {
+      const nid = mermaidNodeId(run.id);
+      const label = sanitizeMermaidLabel(`${run.id}: ${run.policy_model} / ${run.benchmark}`);
+      mermaidLines.push(`  ${nid}["${label}"]`);
+    }
+    for (const run of runs) {
+      if (run.carried_from) {
+        const fromId = mermaidNodeId(run.carried_from.arm);
+        const toId = mermaidNodeId(run.id);
+        const edgeLabel = sanitizeMermaidLabel('carry-over');
+        mermaidLines.push(`  ${fromId} -->|"${edgeLabel}"| ${toId}`);
+      }
+    }
+  }
+  mermaidLines.push('```');
+
+  const scoreLines: string[] = [
+    '| Policy Model | Runs | Attempts | Accepted | Accept Rate | Avg Precision | Fixed | Missed | Regressed | Best Pass Rate |',
+    '|--------------|-----:|---------:|---------:|------------:|--------------:|------:|-------:|----------:|---------------:|',
+  ];
+  if (scorecard.length === 0) {
+    scoreLines.push('| _none_ | 0 | 0 | 0 | 0% | N/A | 0 | 0 | 0 | N/A |');
+  } else {
+    for (const s of scorecard) {
+      const accPct = `${Math.round(s.acceptance_rate * 100)}%`;
+      const precPct = s.avg_precision === null ? 'N/A' : `${Math.round(s.avg_precision * 100)}%`;
+      const bestPct = s.best_pass_rate === null ? 'N/A' : `${Math.round(s.best_pass_rate * 100)}%`;
+      scoreLines.push(
+        `| ${escapeMarkdownTableCell(s.policy_model)} | ${s.runs} | ${s.attempts} | ${s.accepted} | ${accPct} | ${precPct} | ${s.fixed} | ${s.missed} | ${s.regressed} | ${bestPct} |`,
+      );
+    }
+  }
+
+  const thrashing = allProblems.filter((p) => p.status === 'thrashing');
+  const active = allProblems.filter((p) => p.status === 'active');
+  const resolved = allProblems.filter((p) => p.status === 'resolved');
+
+  const formatProbLink = (p: SimProblemRecord) => {
+    const rel = path.relative(absVault, p.file_path).replace(/\\/g, '/');
+    const cleanName = escapeMarkdownLinkText(p.name);
+    return `- [\`${p.run_id}\` / **${p.id}** — ${cleanName}](${rel}) (${p.attempts.filter((a) => a.status === 'completed').length} completed attempts)`;
+  };
+
+  const mdSections: string[] = [
+    '# Evo-Engram — Self-Improvement Evolution Report',
+    '',
+    `_Generated: ${new Date().toISOString()}_`,
+    '',
+    '## Run Transfer Lineage',
+    '',
+    ...mermaidLines,
+    '',
+    '## Cross-Model Scorecard',
+    '',
+    ...scoreLines,
+    '',
+    '## Thrashing Alerts',
+    '',
+    ...(thrashing.length > 0 ? thrashing.map(formatProbLink) : ['_No thrashing problems detected._']),
+    '',
+    '## Active Problems',
+    '',
+    ...(active.length > 0 ? active.map(formatProbLink) : ['_No active problems._']),
+    '',
+    '## Resolved Problems',
+    '',
+    ...(resolved.length > 0 ? resolved.map(formatProbLink) : ['_No resolved problems yet._']),
+    '',
+  ];
+
+  return { markdown: mdSections.join('\n'), scorecard };
 }
 
 export async function generateEvolutionReport(
@@ -324,170 +510,9 @@ export async function generateEvolutionReport(
 
   return withVaultLock(absVault, () => {
     sync.ensureLayout();
-    sync.ensureSynced();
-
-    const runs = sync.db.getAllSimRuns();
-    const allProblems = sync.db.getAllSimProblems(false);
-
-    // Build Cross-Model Scorecard across completed attempts
-    // Avoid double-counting carried-over attempts: attribute each unique attempt_id once
-    const seenAttempts = new Set<string>();
-    const modelMap = new Map<
-      string,
-      {
-        runs: Set<string>;
-        attempts: number;
-        accepted: number;
-        precisions: number[];
-        fixed: number;
-        missed: number;
-        regressed: number;
-        bestPassRate: number | null;
-      }
-    >();
-
-    const ensureModel = (model: string) => {
-      let entry = modelMap.get(model);
-      if (!entry) {
-        entry = {
-          runs: new Set<string>(),
-          attempts: 0,
-          accepted: 0,
-          precisions: [],
-          fixed: 0,
-          missed: 0,
-          regressed: 0,
-          bestPassRate: null,
-        };
-        modelMap.set(model, entry);
-      }
-      return entry;
-    };
-
-    for (const run of runs) {
-      ensureModel(run.policy_model).runs.add(run.id);
-    }
-
-    for (const prob of allProblems) {
-      for (const a of prob.attempts) {
-        if (a.status !== 'completed') continue;
-        if (seenAttempts.has(a.attempt_id)) continue;
-        seenAttempts.add(a.attempt_id);
-
-        const bucket = ensureModel(a.policy_model);
-        bucket.attempts += 1;
-        if (a.accepted) bucket.accepted += 1;
-        const prec = computePredictionPrecision(a.predicted, a.fixed);
-        if (prec !== null) bucket.precisions.push(prec);
-        bucket.fixed += a.fixed.length;
-        bucket.missed += a.missed.length;
-        bucket.regressed += a.regressed.length;
-        if (a.total > 0) {
-          const rate = a.passed / a.total;
-          bucket.bestPassRate = bucket.bestPassRate === null ? rate : Math.max(bucket.bestPassRate, rate);
-        }
-      }
-    }
-
-    const scorecard: ModelScorecardEntry[] = Array.from(modelMap.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([model, s]) => ({
-        policy_model: model,
-        runs: s.runs.size,
-        attempts: s.attempts,
-        accepted: s.accepted,
-        acceptance_rate: s.attempts > 0 ? Number((s.accepted / s.attempts).toFixed(4)) : 0,
-        avg_precision:
-          s.precisions.length > 0
-            ? Number((s.precisions.reduce((acc, v) => acc + v, 0) / s.precisions.length).toFixed(4))
-            : null,
-        fixed: s.fixed,
-        missed: s.missed,
-        regressed: s.regressed,
-        best_pass_rate: s.bestPassRate === null ? null : Number(s.bestPassRate.toFixed(4)),
-      }));
-
-    // Build Mermaid Lineage Flowchart
-    const mermaidLines: string[] = ['```mermaid', 'flowchart LR'];
-    if (runs.length === 0) {
-      mermaidLines.push('  empty["No SIM runs recorded yet"]');
-    } else {
-      for (const run of runs) {
-        const nid = mermaidNodeId(run.id);
-        const label = sanitizeMermaidLabel(`${run.id}: ${run.policy_model} / ${run.benchmark}`);
-        mermaidLines.push(`  ${nid}["${label}"]`);
-      }
-      for (const run of runs) {
-        if (run.carried_from) {
-          const fromId = mermaidNodeId(run.carried_from.arm);
-          const toId = mermaidNodeId(run.id);
-          const edgeLabel = sanitizeMermaidLabel(`carry-over`);
-          mermaidLines.push(`  ${fromId} -->|"${edgeLabel}"| ${toId}`);
-        }
-      }
-    }
-    mermaidLines.push('```');
-
-    // Build Scorecard Markdown table
-    const scoreLines: string[] = [
-      '| Policy Model | Runs | Attempts | Accepted | Accept Rate | Avg Precision | Fixed | Missed | Regressed | Best Pass Rate |',
-      '|--------------|-----:|---------:|---------:|------------:|--------------:|------:|-------:|----------:|---------------:|',
-    ];
-    if (scorecard.length === 0) {
-      scoreLines.push('| _none_ | 0 | 0 | 0 | 0% | N/A | 0 | 0 | 0 | N/A |');
-    } else {
-      for (const s of scorecard) {
-        const accPct = `${Math.round(s.acceptance_rate * 100)}%`;
-        const precPct = s.avg_precision === null ? 'N/A' : `${Math.round(s.avg_precision * 100)}%`;
-        const bestPct = s.best_pass_rate === null ? 'N/A' : `${Math.round(s.best_pass_rate * 100)}%`;
-        scoreLines.push(
-          `| ${s.policy_model} | ${s.runs} | ${s.attempts} | ${s.accepted} | ${accPct} | ${precPct} | ${s.fixed} | ${s.missed} | ${s.regressed} | ${bestPct} |`,
-        );
-      }
-    }
-
-    // Active & Thrashing Problems Summary
-    const thrashing = allProblems.filter((p) => p.status === 'thrashing');
-    const active = allProblems.filter((p) => p.status === 'active');
-    const resolved = allProblems.filter((p) => p.status === 'resolved');
-
-    const formatProbLink = (p: SimProblemRecord) => {
-      const rel = path.relative(absVault, p.file_path).replace(/\\/g, '/');
-      const cleanName = p.name.replace(/[\r\n]+/g, ' ');
-      return `- [\`${p.run_id}\` / **${p.id}** — ${cleanName}](${rel}) (${p.attempts.filter((a) => a.status === 'completed').length} completed attempts)`;
-    };
-
-    const mdSections: string[] = [
-      '# Evo-Engram — Self-Improvement Evolution Report',
-      '',
-      `_Generated: ${new Date().toISOString()}_`,
-      '',
-      '## Run Transfer Lineage',
-      '',
-      ...mermaidLines,
-      '',
-      '## Cross-Model Scorecard',
-      '',
-      ...scoreLines,
-      '',
-      '## Thrashing Alerts',
-      '',
-      ...(thrashing.length > 0 ? thrashing.map(formatProbLink) : ['_No thrashing problems detected._']),
-      '',
-      '## Active Problems',
-      '',
-      ...(active.length > 0 ? active.map(formatProbLink) : ['_No active problems._']),
-      '',
-      '## Resolved Problems',
-      '',
-      ...(resolved.length > 0 ? resolved.map(formatProbLink) : ['_No resolved problems yet._']),
-      '',
-    ];
-
-    const markdown = mdSections.join('\n');
+    const { markdown, scorecard } = renderEvolutionReport(sim, absVault);
     const reportPath = path.join(absVault, 'EVOLUTION.md');
     atomicWriteFile(reportPath, markdown);
-
     return { path: reportPath, markdown, scorecard };
   });
 }

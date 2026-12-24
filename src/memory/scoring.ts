@@ -46,7 +46,7 @@ function tokenize(text: string): Set<string> {
 }
 
 function charBigrams(text: string): Set<string> {
-  const normalized = text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const normalized = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const grams = new Set<string>();
   if (normalized.length < 2) {
     if (normalized.length === 1) grams.add(normalized);
@@ -59,7 +59,6 @@ function charBigrams(text: string): Set<string> {
 }
 
 function jaccard(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 && b.size === 0) return 1.0;
   if (a.size === 0 || b.size === 0) return 0.0;
   let intersection = 0;
   for (const item of a) {
@@ -73,6 +72,11 @@ function jaccard(a: Set<string>, b: Set<string>): number {
  * Average of normalized token Jaccard and character-bigram Jaccard in [0, 1].
  */
 export function textSimilarity(a: string, b: string): number {
+  const trimA = a.trim().toLowerCase();
+  const trimB = b.trim().toLowerCase();
+  if (trimA.length === 0 || trimB.length === 0) return 0;
+  if (trimA === trimB) return 1.0;
+
   const tokenScore = jaccard(tokenize(a), tokenize(b));
   const bigramScore = jaccard(charBigrams(a), charBigrams(b));
   return (tokenScore + bigramScore) / 2;

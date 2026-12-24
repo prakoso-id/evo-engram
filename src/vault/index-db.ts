@@ -85,28 +85,37 @@ export class VaultIndexDb {
 
   private initConnection(): DatabaseSync {
     const conn = new DatabaseSync(this.dbPath);
-    conn.exec('PRAGMA journal_mode = WAL;');
-    conn.exec('PRAGMA busy_timeout = 5000;');
-    conn.exec('PRAGMA synchronous = NORMAL;');
+    try {
+      conn.exec('PRAGMA journal_mode = WAL;');
+      conn.exec('PRAGMA busy_timeout = 5000;');
+      conn.exec('PRAGMA synchronous = NORMAL;');
 
-    // Verify schema version if schema_meta exists
-    const hasMeta = conn
-      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_meta'")
-      .get();
+      // Verify schema version if schema_meta exists
+      const hasMeta = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_meta'")
+        .get();
 
-    if (hasMeta) {
-      const row = conn
-        .prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'")
-        .get() as { value?: string } | undefined;
-      if (row?.value !== SCHEMA_VERSION) {
-        conn.close();
-        this.resetFiles();
-        return this.initConnection();
+      if (hasMeta) {
+        const row = conn
+          .prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'")
+          .get() as { value?: string } | undefined;
+        if (row?.value !== SCHEMA_VERSION) {
+          conn.close();
+          this.resetFiles();
+          return this.initConnection();
+        }
       }
-    }
 
-    this.createSchema(conn);
-    return conn;
+      this.createSchema(conn);
+      return conn;
+    } catch (err) {
+      try {
+        conn.close();
+      } catch {
+        // ignore close error
+      }
+      throw err;
+    }
   }
 
   private createSchema(conn: DatabaseSync): void {
@@ -681,24 +690,33 @@ export class VaultIndexDb {
     return row ? this.rowToSimProblem(row) : null;
   }
 
+  private compareProblems(a: SimProblemRecord, b: SimProblemRecord): number {
+    if (a.run_id !== b.run_id) return a.run_id.localeCompare(b.run_id);
+    if (a.opened_round !== b.opened_round) return a.opened_round - b.opened_round;
+    const numA = /^P(\d+)$/.exec(a.id);
+    const numB = /^P(\d+)$/.exec(b.id);
+    if (numA && numB) return Number(numA[1]) - Number(numB[1]);
+    return a.id.localeCompare(b.id);
+  }
+
   getSimProblems(runId: string, includeMerged = false): SimProblemRecord[] {
     const conn = this.open();
     const filter = includeMerged ? '' : "AND status != 'merged'";
     const rows = conn
       .prepare(
-        `SELECT * FROM sim_problems_meta WHERE run_id = ? ${filter} ORDER BY opened_round ASC, id ASC`,
+        `SELECT * FROM sim_problems_meta WHERE run_id = ? ${filter}`,
       )
       .all(runId) as Array<Record<string, unknown>>;
-    return rows.map((r) => this.rowToSimProblem(r));
+    return rows.map((r) => this.rowToSimProblem(r)).sort((a, b) => this.compareProblems(a, b));
   }
 
   getAllSimProblems(includeMerged = false): SimProblemRecord[] {
     const conn = this.open();
     const where = includeMerged ? '' : "WHERE status != 'merged'";
     const rows = conn
-      .prepare(`SELECT * FROM sim_problems_meta ${where} ORDER BY run_id ASC, opened_round ASC, id ASC`)
+      .prepare(`SELECT * FROM sim_problems_meta ${where}`)
       .all() as Array<Record<string, unknown>>;
-    return rows.map((r) => this.rowToSimProblem(r));
+    return rows.map((r) => this.rowToSimProblem(r)).sort((a, b) => this.compareProblems(a, b));
   }
 
   searchSimProblems(runId: string, query: string, limit = 10): RankedSimProblemRow[] {

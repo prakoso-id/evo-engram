@@ -17,7 +17,12 @@ import { MemoryService } from '../memory/memory-service.js';
 import { SimService } from '../sim/sim-service.js';
 import { buildSimContext } from '../sim/sim-context.js';
 import { buildProposerPrompt, buildSelectorPrompt } from '../sim/guidance.js';
-import { exportSimJson, generateEvolutionReport, importSimJson } from '../sim/sim-report.js';
+import {
+  exportSimJson,
+  generateEvolutionReport,
+  importSimJson,
+  renderEvolutionReport,
+} from '../sim/sim-report.js';
 
 function jsonResult(data: unknown) {
   return {
@@ -415,7 +420,7 @@ export function createEvoEngramServer(vaultPath: string): {
     if (fs.existsSync(reportPath)) {
       text = fs.readFileSync(reportPath, 'utf8');
     } else {
-      text = (await generateEvolutionReport(sim, sync.vaultPath)).markdown;
+      text = renderEvolutionReport(sim, sync.vaultPath).markdown;
     }
     return {
       contents: [{ uri: uri.href, mimeType: 'text/markdown', text }],
@@ -426,6 +431,18 @@ export function createEvoEngramServer(vaultPath: string): {
   // MCP PROMPTS (2)
   // =========================================================================
 
+  const parsePromptMaxTokens = (raw?: string): number | undefined => {
+    if (raw === undefined) return undefined;
+    if (!/^\d+$/.test(raw.trim())) {
+      throw new Error(`Invalid max_tokens "${raw}": must be an integer between 128 and 64000`);
+    }
+    const val = Number.parseInt(raw.trim(), 10);
+    if (val < 128 || val > 64000) {
+      throw new Error(`Invalid max_tokens ${val}: must be between 128 and 64000`);
+    }
+    return val;
+  };
+
   server.prompt(
     'crsi-proposer',
     'Prompt template for the CRSI Proposer role with injected SIM context and verbatim 8 Appendix D.2 guidance rules.',
@@ -435,11 +452,11 @@ export function createEvoEngramServer(vaultPath: string): {
       max_tokens: z.string().optional(),
     },
     async (args) => {
-      const parsedTokens = args.max_tokens ? Number.parseInt(args.max_tokens, 10) : undefined;
+      const parsedTokens = parsePromptMaxTokens(args.max_tokens);
       const ctx = buildSimContext(sim, {
         run_id: args.run_id,
         mode: args.mode,
-        max_tokens: Number.isFinite(parsedTokens) ? parsedTokens : undefined,
+        max_tokens: parsedTokens,
       });
       return {
         messages: [
@@ -463,11 +480,11 @@ export function createEvoEngramServer(vaultPath: string): {
       max_tokens: z.string().optional(),
     },
     async (args) => {
-      const parsedTokens = args.max_tokens ? Number.parseInt(args.max_tokens, 10) : undefined;
+      const parsedTokens = parsePromptMaxTokens(args.max_tokens);
       const ctx = buildSimContext(sim, {
         run_id: args.run_id,
         mode: 'full',
-        max_tokens: Number.isFinite(parsedTokens) ? parsedTokens : undefined,
+        max_tokens: parsedTokens,
       });
       return {
         messages: [
