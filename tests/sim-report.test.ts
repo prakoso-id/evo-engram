@@ -1,0 +1,227 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanupTempVault, createTempVault } from './helpers.js';
+import { VaultSync } from '../src/vault/sync.js';
+import { SimService } from '../src/sim/sim-service.js';
+import { exportSimJson, generateEvolutionReport, importSimJson } from '../src/sim/sim-report.js';
+
+const vaults: string[] = [];
+function setup() {
+  const dir = createTempVault();
+  vaults.push(dir);
+  const sync = new VaultSync(dir);
+  sync.ensureLayout();
+  const sim = new SimService(sync);
+  return { dir, sync, sim };
+}
+
+afterEach(() => {
+  while (vaults.length > 0) cleanupTempVault(vaults.pop()!);
+});
+
+describe('Task 6: Appendix D.3 JSON Transfer & EVOLUTION.md Report', () => {
+  it('test_strict_appendix_d3_export_matches_paper_schema', async () => {
+    const { dir, sync, sim } = setup();
+    await sim.initRun({ run_id: 'run_1', domain: 'coding', benchmark: 'tb4', policy_model: 'gemini-2.5-pro' });
+
+    const p1 = await sim.recordPrediction({
+      run_id: 'run_1',
+      round: 1,
+      root_cause: 'Premature completion',
+      what: 'Add gate',
+      files: ['src/gate.ts'],
+      predicted: ['t1', 't2'],
+    });
+    await sim.recordOutcome({
+      run_id: 'run_1',
+      problem_id: p1.problem_id,
+      attempt_id: p1.attempt_id,
+      fixed: ['t1'],
+      missed: ['t2'],
+      passed: 18,
+      total: 33,
+      accepted: true,
+    });
+
+    // Rejected attempt
+    const rej = await sim.recordPrediction({
+      run_id: 'run_1',
+      round: 2,
+      problem_id: p1.problem_id,
+      what: 'Rejected tweak',
+      files: ['src/gate.ts'],
+      predicted: ['t2'],
+    });
+    await sim.recordOutcome({
+      run_id: 'run_1',
+      problem_id: rej.problem_id,
+      attempt_id: rej.attempt_id,
+      fixed: [],
+      missed: ['t2'],
+      regressed: ['t1'],
+      passed: 17,
+      total: 33,
+      accepted: false,
+    });
+
+    // Pending attempt
+    await sim.recordPrediction({
+      run_id: 'run_1',
+      round: 3,
+      problem_id: p1.problem_id,
+      what: 'Pending attempt',
+      files: ['src/gate.ts'],
+      predicted: ['t2'],
+    });
+
+    // Merged problem
+    const p2 = await sim.recordPrediction({
+      run_id: 'run_1',
+      round: 4,
+      root_cause: 'Duplicate problem',
+      what: 'Merged edit',
+      files: ['src/gate.ts'],
+      predicted: ['t3'],
+    });
+    await sim.mergeProblems({ run_id: 'run_1', source_problem_id: p2.problem_id, target_problem_id: p1.problem_id });
+
+    const { payload } = await exportSimJson(sim, dir, { run_id: 'run_1' });
+    expect(Object.keys(payload).sort()).toEqual(['aliases', 'carried_from', 'next_id', 'problems']);
+    expect(payload.aliases).toEqual({ P2: 'P1' });
+    expect(payload.problems).toHaveLength(1);
+    expect(payload.problems[0]!.attempts).toHaveLength(1);
+    expect(payload.problems[0]!.attempts[0]!.accepted).toBe(true);
+    expect('_evo' in payload).toBe(false);
+    expect('_evo' in payload.problems[0]!).toBe(false);
+    expect('_evo' in payload.problems[0]!.attempts[0]!).toBe(false);
+    sync.close();
+  });
+
+  it('test_extensions_roundtrip_and_save_to_vault', async () => {
+    const { dir, sync, sim } = setup();
+    await sim.initRun({ run_id: 'run_src', domain: 'coding', benchmark: 'tb4', policy_model: 'gemini-2.5-pro' });
+
+    const p1 = await sim.recordPrediction({
+      run_id: 'run_src',
+      round: 1,
+      root_cause: 'Output schema drift',
+      what: 'Enforce JSON schema',
+      files: ['src/out.ts'],
+      predicted: ['t1'],
+    });
+    await sim.recordOutcome({
+      run_id: 'run_src',
+      problem_id: p1.problem_id,
+      attempt_id: p1.attempt_id,
+      fixed: [],
+      missed: ['t1'],
+      regressed: ['t0'],
+      passed: 14,
+      total: 20,
+      accepted: false,
+    });
+
+    const exported = await exportSimJson(sim, dir, {
+      run_id: 'run_src',
+      include_extensions: true,
+      include_rejected: true,
+      save_to_vault: true,
+    });
+    expect(exported.saved_path).toBe(path.join(dir, 'sim', 'exports', 'run_src.json'));
+    expect(fs.existsSync(exported.saved_path!)).toBe(true);
+
+    const imported = await importSimJson(sim, {
+      run_id: 'run_imported',
+      payload: exported.payload,
+    });
+    expect(imported.imported_problems).toBe(1);
+    expect(imported.imported_attempts).toBe(1);
+
+    const loaded = sim.getRun('run_imported');
+    expect(loaded.run.policy_model).toBe('gemini-2.5-pro');
+    expect(loaded.problems[0]!.attempts[0]!.regressed).toEqual(['t0']);
+    expect(loaded.problems[0]!.attempts[0]!.accepted).toBe(false);
+
+    // Conflict handling
+    await expect(
+      importSimJson(sim, { run_id: 'run_imported', payload: exported.payload, on_conflict: 'error' }),
+    ).rejects.toThrow();
+
+    const overwritten = await importSimJson(sim, {
+      run_id: 'run_imported',
+      payload: exported.payload,
+      on_conflict: 'overwrite',
+    });
+    expect(overwritten.imported_problems).toBe(1);
+    sync.close();
+  });
+
+  it('test_evolution_report_mermaid_and_scorecard', async () => {
+    const { dir, sync, sim } = setup();
+    await sim.initRun({ run_id: 'run_claude', domain: 'coding', benchmark: 'tb2.1', policy_model: 'claude-opus-4' });
+
+    const p1 = await sim.recordPrediction({
+      run_id: 'run_claude',
+      round: 1,
+      root_cause: 'Broken "quotes" [and] (parens)\nnewline issue',
+      what: 'Fix escaping',
+      files: ['src/escape.ts'],
+      predicted: ['t1', 't2'],
+    });
+    await sim.recordOutcome({
+      run_id: 'run_claude',
+      problem_id: p1.problem_id,
+      attempt_id: p1.attempt_id,
+      fixed: ['t1'],
+      missed: ['t2'],
+      passed: 16,
+      total: 20,
+      accepted: true,
+    });
+
+    await sim.carryOver({
+      source_run_id: 'run_claude',
+      target_run_id: 'run_gemini',
+      domain: 'coding',
+      benchmark: 'tb4',
+      policy_model: 'gemini-2.5-pro',
+    });
+
+    const p2 = await sim.recordPrediction({
+      run_id: 'run_gemini',
+      round: 1,
+      problem_id: 'P1',
+      what: 'Adapt escaping for TB4',
+      files: ['src/escape.ts'],
+      predicted: ['t2'],
+    });
+    await sim.recordOutcome({
+      run_id: 'run_gemini',
+      problem_id: 'P1',
+      attempt_id: p2.attempt_id,
+      fixed: ['t2'],
+      missed: [],
+      passed: 19,
+      total: 20,
+      accepted: true,
+    });
+
+    const report = await generateEvolutionReport(sim, dir);
+    expect(report.path).toBe(path.join(dir, 'EVOLUTION.md'));
+    expect(fs.existsSync(report.path)).toBe(true);
+    expect(report.markdown).toContain('```mermaid');
+    expect(report.markdown).toContain('flowchart LR');
+    expect(report.markdown).toContain('run_claude');
+    expect(report.markdown).toContain('run_gemini');
+    expect(report.markdown).toContain('Cross-Model Scorecard');
+    expect(report.markdown).toContain('sim/problems/run_gemini/P1-');
+
+    const claudeScore = report.scorecard.find((s) => s.policy_model === 'claude-opus-4');
+    const geminiScore = report.scorecard.find((s) => s.policy_model === 'gemini-2.5-pro');
+    expect(claudeScore?.avg_precision).toBeCloseTo(0.5, 5);
+    expect(geminiScore?.avg_precision).toBeCloseTo(1.0, 5);
+    expect(geminiScore?.best_pass_rate).toBeCloseTo(0.95, 5);
+    sync.close();
+  });
+});
