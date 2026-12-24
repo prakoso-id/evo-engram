@@ -38,6 +38,8 @@ export interface MemoryStoreInput {
   source?: MemorySource;
   role?: AgentRole;
   tags?: string[];
+  aliases?: string[];
+  related_ids?: string[];
   archive_id?: string;
   archived?: boolean;
 }
@@ -67,6 +69,8 @@ export interface QueryMemoryItem {
   category: MemoryCategory;
   role: AgentRole;
   tags: string[];
+  aliases: string[];
+  related_ids: string[];
   score: number;
   confidence: number;
   tier: 'raw' | 'summary' | 'insight';
@@ -129,7 +133,11 @@ export class MemoryService {
       const category: MemoryCategory = input.category ?? 'general';
       const source: MemorySource = input.source ?? 'direct';
       const role: AgentRole = input.role ?? 'general';
-      const tags = input.tags ?? [];
+      const tags = Array.from(new Set((input.tags ?? []).map((t) => t.trim()).filter(Boolean)));
+      const aliases = Array.from(new Set((input.aliases ?? []).map((a) => a.trim()).filter(Boolean)));
+      const relatedIds = Array.from(
+        new Set((input.related_ids ?? []).map((r) => r.trim()).filter(Boolean)),
+      );
 
       // Novelty dedup against FTS5 candidates (and fallback scan in same category)
       const ftsCandidates = this.sync.db
@@ -145,18 +153,20 @@ export class MemoryService {
           const raw = fs.readFileSync(candidate.file_path, 'utf8');
           const parsed = parseMarkdownDoc<Record<string, unknown>>(raw);
           const mergedTags = Array.from(new Set([...candidate.tags, ...tags]));
-          atomicWriteFile(
-            candidate.file_path,
-            serializeMarkdownDoc(
-              {
-                ...parsed.frontmatter,
-                usage_count: candidate.usage_count + 1,
-                last_accessed: now,
-                tags: mergedTags,
-              },
-              parsed.body,
-            ),
+          const mergedAliases = Array.from(new Set([...(candidate.aliases ?? []), ...aliases]));
+          const mergedRelated = Array.from(
+            new Set([...(candidate.related_ids ?? []), ...relatedIds].filter((rid) => rid !== candidate.id)),
           );
+          const updatedFm: Record<string, unknown> = {
+            ...parsed.frontmatter,
+            usage_count: candidate.usage_count + 1,
+            last_accessed: now,
+            tags: mergedTags,
+          };
+          if (mergedAliases.length > 0) updatedFm.aliases = mergedAliases;
+          if (mergedRelated.length > 0) updatedFm.related_ids = mergedRelated;
+
+          atomicWriteFile(candidate.file_path, serializeMarkdownDoc(updatedFm, parsed.body));
           this.sync.ensureSynced();
           return { stored: false, reason: 'duplicate', existing_id: candidate.id };
         }
@@ -170,7 +180,7 @@ export class MemoryService {
         `${id}-${slugify(content)}.md`,
       );
 
-      const frontmatter = {
+      const frontmatter: Record<string, unknown> = {
         id,
         kind: 'memory',
         category,
@@ -185,6 +195,8 @@ export class MemoryService {
         created_at: now,
         last_accessed: now,
       };
+      if (aliases.length > 0) frontmatter.aliases = aliases;
+      if (relatedIds.length > 0) frontmatter.related_ids = relatedIds.filter((rid) => rid !== id);
 
       atomicWriteFile(filePath, serializeMarkdownDoc(frontmatter, content));
       this.sync.ensureSynced();
@@ -214,10 +226,54 @@ export class MemoryService {
       bm25ById.set(hit.record.id, hit.bm25);
     }
 
-    const pool: MemoryRecord[] =
-      ftsHits.length > 0
-        ? ftsHits.map((h) => h.record)
-        : this.sync.db.getAllMemories({ includeArchived }).slice(0, 50);
+    // SQLite FTS5 bm25() returns negative scores where more negative = stronger match.
+    // Normalize monotonically relative to the strongest hit in this query.
+    let maxAbsBm25 = 0;
+    for (const val of bm25ById.values()) {
+      if (val < 0 && Math.abs(val) > maxAbsBm25) {
+        maxAbsBm25 = Math.abs(val);
+      }
+    }
+
+    const directRelById = new Map<string, number>();
+    for (const hit of ftsHits) {
+      const m = hit.record;
+      const bm25Norm = hit.bm25 < 0 && maxAbsBm25 > 0 ? Math.abs(hit.bm25) / maxAbsBm25 : 0;
+      const sim = textSimilarity(
+        input.query,
+        `${m.content} ${m.tags.join(' ')} ${(m.aliases ?? []).join(' ')}`,
+      );
+      directRelById.set(m.id, Math.min(1, bm25Norm > 0 ? 0.7 * bm25Norm + 0.3 * sim : sim));
+    }
+
+    // 1-hop concept graph expansion via related_ids (forward + reverse links)
+    const graphRelById = new Map<string, number>();
+    const poolById = new Map<string, MemoryRecord>();
+    if (ftsHits.length > 0) {
+      for (const hit of ftsHits) {
+        poolById.set(hit.record.id, hit.record);
+      }
+      const neighbors = this.sync.db.getOneHopRelatedMemories(
+        ftsHits.map((h) => h.record.id),
+        { includeArchived },
+      );
+      for (const { record: neighbor, viaId } of neighbors) {
+        if (poolById.has(neighbor.id)) continue;
+        const parentRel = directRelById.get(viaId) ?? 0.5;
+        const damped = Number((0.55 * parentRel).toFixed(6));
+        const prev = graphRelById.get(neighbor.id) ?? 0;
+        if (damped > prev) {
+          graphRelById.set(neighbor.id, damped);
+        }
+        poolById.set(neighbor.id, neighbor);
+      }
+    } else {
+      for (const m of this.sync.db.getAllMemories({ includeArchived }).slice(0, 50)) {
+        poolById.set(m.id, m);
+      }
+    }
+
+    const pool: MemoryRecord[] = Array.from(poolById.values());
 
     // Role filtering
     const roleFiltered = pool.filter((m) => {
@@ -229,23 +285,17 @@ export class MemoryService {
     const conflictCounts = this.conflicts.getActiveConflictCounts(roleFiltered.map((m) => m.id));
     const nowMs = Date.now();
 
-    // SQLite FTS5 bm25() returns negative scores where more negative = stronger match.
-    // Normalize monotonically relative to the strongest hit in this query.
-    let maxAbsBm25 = 0;
-    for (const val of bm25ById.values()) {
-      if (val < 0 && Math.abs(val) > maxAbsBm25) {
-        maxAbsBm25 = Math.abs(val);
-      }
-    }
-
     const scored = roleFiltered.map((m) => {
-      const bm25 = bm25ById.get(m.id);
-      const bm25Norm =
-        bm25 !== undefined && bm25 < 0 && maxAbsBm25 > 0
-          ? Math.abs(bm25) / maxAbsBm25
+      const directRel = directRelById.get(m.id);
+      const graphRel = graphRelById.get(m.id) ?? 0;
+      const fallbackSim =
+        directRel === undefined
+          ? textSimilarity(
+              input.query,
+              `${m.content} ${m.tags.join(' ')} ${(m.aliases ?? []).join(' ')}`,
+            )
           : 0;
-      const sim = textSimilarity(input.query, `${m.content} ${m.tags.join(' ')}`);
-      const textRelevance = Math.min(1, bm25Norm > 0 ? 0.7 * bm25Norm + 0.3 * sim : sim);
+      const textRelevance = Math.min(1, directRel !== undefined ? directRel : Math.max(graphRel, fallbackSim));
 
       const confidence = computeConfidence({
         usageCount: m.usage_count,
@@ -321,6 +371,8 @@ export class MemoryService {
         category: c.record.category,
         role: c.record.role,
         tags: c.record.tags,
+        aliases: c.record.aliases ?? [],
+        related_ids: c.record.related_ids ?? [],
         score: Number(c.score.toFixed(6)),
         confidence: Number(c.confidence.toFixed(6)),
         content: c.record.content,
@@ -334,6 +386,8 @@ export class MemoryService {
       category: item.category,
       role: item.role,
       tags: item.tags,
+      aliases: item.aliases,
+      related_ids: item.related_ids,
       score: item.score,
       confidence: item.confidence,
       tier: item.tier,

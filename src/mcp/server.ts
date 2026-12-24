@@ -6,6 +6,7 @@ import {
   AgentRoleSchema,
   MemoryCategorySchema,
   MemorySourceSchema,
+  type ServerMode,
   StrategyDomainSchema,
   TaskTypeSchema,
   safeIdSchema,
@@ -38,10 +39,14 @@ function errorResult(err: unknown) {
   };
 }
 
-export function createEvoEngramServer(vaultPath: string): {
+export function createEvoEngramServer(
+  vaultPath: string,
+  options?: { mode?: ServerMode },
+): {
   server: McpServer;
   close: () => void;
 } {
+  const mode: ServerMode = options?.mode ?? 'full';
   const sync = new VaultSync(vaultPath);
   sync.ensureLayout();
   sync.ensureSynced();
@@ -53,23 +58,31 @@ export function createEvoEngramServer(vaultPath: string): {
 
   const server = new McpServer({
     name: 'evo-engram',
-    version: '0.1.0',
+    version: '0.2.0',
   });
 
   // =========================================================================
-  // TASK MEMORY TOOLS (6)
+  // TASK MEMORY TOOLS (6) — Always registered in both `general` and `full` modes
   // =========================================================================
 
   server.tool(
     'memory_store',
-    'Store a fact, preference, or technical note in Markdown + SQLite index (applies write filter & novelty dedup), or archive/unarchive an existing memory.',
+    'Store a fact, preference, or technical note in Markdown + SQLite FTS5 (porter stemming + write filter + novelty dedup), or archive/unarchive an existing memory. Supply conceptual tags, synonym aliases (e.g. aliases:["login","auth","session"] for OAuth notes), and related_ids to enable zero-embedding semantic & 1-hop graph recall.',
     {
       content: z.string().min(1).optional(),
       category: MemoryCategorySchema.optional(),
       importance: z.number().min(0).max(1).optional(),
       source: MemorySourceSchema.optional(),
       role: AgentRoleSchema.optional(),
-      tags: z.array(z.string()).optional(),
+      tags: z.array(z.string()).describe('Short topical tags (e.g. ["oauth", "security"])').optional(),
+      aliases: z
+        .array(z.string())
+        .describe('Conceptual synonyms or alternate search terms users/agents might query later (e.g. ["login", "authentication", "session"])')
+        .optional(),
+      related_ids: z
+        .array(safeIdSchema('Related memory ID'))
+        .describe('Optional memory IDs to link in the 1-hop concept graph')
+        .optional(),
       archive_id: safeIdSchema('Existing memory ID to archive or unarchive').optional(),
       archived: z.boolean().optional(),
     },
@@ -84,9 +97,9 @@ export function createEvoEngramServer(vaultPath: string): {
 
   server.tool(
     'memory_query',
-    'Pure-read context-aware retrieval across memories (75% budget), strategies (15%), and active conflicts (10%) using 5-signal reranking and deterministic compression.',
+    'Pure-read context-aware retrieval across memories (75% budget), strategies (15%), and active conflicts (10%) using FTS5 porter stemming, synonym aliases, 1-hop related_ids graph expansion, 5-signal reranking, and deterministic compression. Include 2-4 conceptual keywords or synonyms in query (e.g. "login auth oauth session") for best recall.',
     {
-      query: z.string().min(1),
+      query: z.string().min(1).describe('Search query; include 2-4 keywords or synonyms for best recall'),
       task_type: TaskTypeSchema.optional(),
       agent_role: AgentRoleSchema.optional(),
       include_other_roles: z.boolean().optional(),
@@ -180,6 +193,7 @@ export function createEvoEngramServer(vaultPath: string): {
       try {
         const warnings = args.rebuild_index ? sync.rebuildIndex() : sync.ensureSynced();
         return jsonResult({
+          mode,
           vault_path: sync.vaultPath,
           counts: sync.db.getCounts(),
           pending_attempts: sim.getPendingAttemptsCount(),
@@ -193,7 +207,39 @@ export function createEvoEngramServer(vaultPath: string): {
   );
 
   // =========================================================================
-  // SIM / CRSI TOOLS (8)
+  // GENERAL RESOURCE (Always registered)
+  // =========================================================================
+
+  server.resource('vault-summary', 'engram://vault/summary', async (uri) => {
+    const warnings = sync.ensureSynced();
+    const payload = {
+      mode,
+      vault_path: sync.vaultPath,
+      counts: sync.db.getCounts(),
+      runs: sim.listRuns().map((r) => ({
+        id: r.id,
+        domain: r.domain,
+        benchmark: r.benchmark,
+        policy_model: r.policy_model,
+      })),
+      pending_attempts: sim.getPendingAttemptsCount(),
+      thrashing_problems: sim.getThrashingProblems(),
+      warnings,
+    };
+    return {
+      contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(payload, null, 2) }],
+    };
+  });
+
+  if (mode === 'general') {
+    return {
+      server,
+      close: () => sync.close(),
+    };
+  }
+
+  // =========================================================================
+  // SIM / CRSI TOOLS (8) — Full mode only
   // =========================================================================
 
   server.tool(
@@ -371,28 +417,8 @@ export function createEvoEngramServer(vaultPath: string): {
   );
 
   // =========================================================================
-  // MCP RESOURCES (3)
+  // SIM MCP RESOURCES (2) — Full mode only
   // =========================================================================
-
-  server.resource('vault-summary', 'engram://vault/summary', async (uri) => {
-    const warnings = sync.ensureSynced();
-    const payload = {
-      vault_path: sync.vaultPath,
-      counts: sync.db.getCounts(),
-      runs: sim.listRuns().map((r) => ({
-        id: r.id,
-        domain: r.domain,
-        benchmark: r.benchmark,
-        policy_model: r.policy_model,
-      })),
-      pending_attempts: sim.getPendingAttemptsCount(),
-      thrashing_problems: sim.getThrashingProblems(),
-      warnings,
-    };
-    return {
-      contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(payload, null, 2) }],
-    };
-  });
 
   server.resource(
     'sim-run-json',

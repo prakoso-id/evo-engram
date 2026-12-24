@@ -1,11 +1,35 @@
 {
   "name": "evo-engram",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local-first universal MCP memory server combining plain Markdown vaults, cognitive memory scoring, and Self-Improvement Memory (SIM / CRSI)",
   "type": "module",
   "license": "MIT",
+  "author": "Robby Imam Prakoso <https://github.com/prakoso-id>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/prakoso-id/evo-engram.git"
+  },
+  "homepage": "https://github.com/prakoso-id/evo-engram#readme",
+  "bugs": {
+    "url": "https://github.com/prakoso-id/evo-engram/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-memory",
+    "agent-memory",
+    "self-improvement",
+    "crsi",
+    "markdown",
+    "sqlite",
+    "fts5",
+    "claude-code",
+    "opencode",
+    "cursor",
+    "local-llm"
+  ],
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=22.13.0"
   },
   "bin": {
     "evo-engram": "./dist/index.js"
@@ -20,7 +44,8 @@
     "build": "tsc && node -e \"require('node:fs').chmodSync('dist/index.js', 0o755)\"",
     "test": "vitest run",
     "test:watch": "vitest",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",

@@ -18,7 +18,7 @@ import type {
   StrategyRecord,
 } from '../types.js';
 
-const SCHEMA_VERSION = '1';
+const SCHEMA_VERSION = '2';
 
 export interface FileIndexRow {
   path: string;
@@ -145,6 +145,8 @@ export class VaultIndexDb {
         source TEXT NOT NULL,
         role TEXT NOT NULL,
         tags_json TEXT NOT NULL,
+        aliases_json TEXT NOT NULL,
+        related_ids_json TEXT NOT NULL,
         archived INTEGER NOT NULL,
         created_at TEXT NOT NULL,
         last_accessed TEXT NOT NULL,
@@ -152,11 +154,21 @@ export class VaultIndexDb {
         file_path TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS memory_links (
+        from_id TEXT NOT NULL,
+        to_id TEXT NOT NULL,
+        PRIMARY KEY (from_id, to_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_memory_links_to ON memory_links(to_id);
+
       CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
         id UNINDEXED,
         content,
         tags,
-        category
+        aliases,
+        category,
+        tokenize = 'porter unicode61'
       );
 
       CREATE TABLE IF NOT EXISTS strategies_meta (
@@ -175,7 +187,8 @@ export class VaultIndexDb {
         id UNINDEXED,
         pattern,
         evidence,
-        domain
+        domain,
+        tokenize = 'porter unicode61'
       );
 
       CREATE TABLE IF NOT EXISTS conflicts_meta (
@@ -192,7 +205,8 @@ export class VaultIndexDb {
       CREATE VIRTUAL TABLE IF NOT EXISTS conflicts_fts USING fts5(
         id UNINDEXED,
         topic,
-        perspectives_text
+        perspectives_text,
+        tokenize = 'porter unicode61'
       );
 
       CREATE TABLE IF NOT EXISTS sim_runs_meta (
@@ -224,7 +238,8 @@ export class VaultIndexDb {
         run_id UNINDEXED,
         problem_id UNINDEXED,
         name,
-        attempts_text
+        attempts_text,
+        tokenize = 'porter unicode61'
       );
     `);
   }
@@ -294,6 +309,7 @@ export class VaultIndexDb {
     if (kind === 'memory') {
       conn.prepare('DELETE FROM memories_meta WHERE id = ?').run(entityId);
       conn.prepare('DELETE FROM memories_fts WHERE id = ?').run(entityId);
+      conn.prepare('DELETE FROM memory_links WHERE from_id = ? OR to_id = ?').run(entityId, entityId);
     } else if (kind === 'strategy') {
       conn.prepare('DELETE FROM strategies_meta WHERE id = ?').run(entityId);
       conn.prepare('DELETE FROM strategies_fts WHERE id = ?').run(entityId);
@@ -319,11 +335,14 @@ export class VaultIndexDb {
 
   upsertMemory(rec: MemoryRecord): void {
     const conn = this.open();
+    const aliases = rec.aliases ?? [];
+    const relatedIds = rec.related_ids ?? [];
+
     conn
       .prepare(
         `INSERT OR REPLACE INTO memories_meta
-         (id, category, importance, usage_count, helpful_count, unhelpful_count, source, role, tags_json, archived, created_at, last_accessed, content, file_path)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, category, importance, usage_count, helpful_count, unhelpful_count, source, role, tags_json, aliases_json, related_ids_json, archived, created_at, last_accessed, content, file_path)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         rec.id,
@@ -335,6 +354,8 @@ export class VaultIndexDb {
         rec.source,
         rec.role,
         JSON.stringify(rec.tags),
+        JSON.stringify(aliases),
+        JSON.stringify(relatedIds),
         rec.archived ? 1 : 0,
         rec.created_at,
         rec.last_accessed,
@@ -344,8 +365,47 @@ export class VaultIndexDb {
 
     conn.prepare('DELETE FROM memories_fts WHERE id = ?').run(rec.id);
     conn
-      .prepare('INSERT INTO memories_fts (id, content, tags, category) VALUES (?, ?, ?, ?)')
-      .run(rec.id, rec.content, rec.tags.join(' '), rec.category);
+      .prepare('INSERT INTO memories_fts (id, content, tags, aliases, category) VALUES (?, ?, ?, ?, ?)')
+      .run(rec.id, rec.content, rec.tags.join(' '), aliases.join(' '), rec.category);
+
+    conn.prepare('DELETE FROM memory_links WHERE from_id = ?').run(rec.id);
+    const insertLink = conn.prepare(
+      'INSERT OR IGNORE INTO memory_links (from_id, to_id) VALUES (?, ?)',
+    );
+    for (const targetId of relatedIds) {
+      if (targetId && targetId !== rec.id) {
+        insertLink.run(rec.id, targetId);
+      }
+    }
+  }
+
+  getOneHopRelatedMemories(
+    seedIds: string[],
+    options?: { includeArchived?: boolean },
+  ): Array<{ record: MemoryRecord; viaId: string }> {
+    if (seedIds.length === 0) return [];
+    const conn = this.open();
+    const placeholders = seedIds.map(() => '?').join(', ');
+    const archivedClause = options?.includeArchived ? '' : 'AND m.archived = 0';
+
+    const rows = conn
+      .prepare(
+        `SELECT m.*, l.from_id AS via_id
+         FROM memory_links l
+         JOIN memories_meta m ON m.id = l.to_id
+         WHERE l.from_id IN (${placeholders}) ${archivedClause}
+         UNION ALL
+         SELECT m.*, l.to_id AS via_id
+         FROM memory_links l
+         JOIN memories_meta m ON m.id = l.from_id
+         WHERE l.to_id IN (${placeholders}) ${archivedClause}`,
+      )
+      .all(...seedIds, ...seedIds) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => ({
+      record: this.rowToMemory(r),
+      viaId: String(r.via_id),
+    }));
   }
 
   getMemoryById(id: string): MemoryRecord | null {
@@ -426,6 +486,8 @@ export class VaultIndexDb {
       source: row.source as MemorySource,
       role: row.role as AgentRole,
       tags: JSON.parse(String(row.tags_json || '[]')) as string[],
+      aliases: JSON.parse(String(row.aliases_json || '[]')) as string[],
+      related_ids: JSON.parse(String(row.related_ids_json || '[]')) as string[],
       archived: Number(row.archived) === 1,
       created_at: String(row.created_at),
       last_accessed: String(row.last_accessed),

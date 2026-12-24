@@ -15,7 +15,7 @@ Most AI memory systems force a bad trade-off:
 **Evo-Engram bridges both worlds with 3 pillars in 1 lightweight MCP server:**
 
 1. **Git-Native Plain Markdown Vault (Source of Truth)** — Every memory, strategy, conflict, and SIM record is a standard `.md` file with YAML frontmatter and standard relative links. Open, edit, or `git commit` in VS Code, GitHub, Neovim, or any editor — no Obsidian required.
-2. **Cognitive Memory Engine (Hidden `node:sqlite` FTS5 Index)** — Automatically synced and 100% rebuildable from Markdown. Brings write filtering (`importance >= 0.15`), token+bigram novelty dedup, 5-signal composite reranking, 4-signal confidence with time decay, EMA strategy reinforcement, conflict/hypothesis tracking (`open → leaning → resolved`), and deterministic token-budgeted compression — while keeping `memory_query` a **pure read** that never dirties `git status`.
+2. **Cognitive Memory Engine (Hidden `node:sqlite` FTS5 Index)** — Automatically synced and 100% rebuildable from Markdown. Brings `porter unicode61` stemming, Host-LLM synonym `aliases`, **1-hop `related_ids` concept graph expansion**, write filtering (`importance >= 0.15`), token+bigram novelty dedup, 5-signal composite reranking, 4-signal confidence with time decay, EMA strategy reinforcement, conflict/hypothesis tracking (`open → leaning → resolved`), and deterministic token-budgeted compression — while keeping `memory_query` a **pure read** that never dirties `git status`.
 3. **Self-Improvement Memory (SIM) + 5 Real-World Upgrades over `arXiv:2611.18856v2`:**
    - **Token-Budgeted SIM Compression:** Full-inject while under budget (§3.2); automatically compresses older/resolved entries when over budget while prioritizing matching `(domain, benchmark, policy_model)` provenance.
    - **Local Hybrid Root-Cause Matching:** SQLite FTS5/BM25 + Jaccard similarity suggests near-duplicate merges across differently phrased models (e.g. Claude vs Gemini), alongside deterministic exact-string merge and transitive `aliases`.
@@ -27,7 +27,14 @@ Most AI memory systems force a bad trade-off:
 
 ## Quick Start (30 Seconds)
 
-**Prerequisite:** Node.js **v24+** (uses native `node:sqlite` with FTS5 — no C++ native build step).
+**Prerequisite:** Node.js **v22.13+** (v24+ recommended; uses native `node:sqlite` with FTS5 — no C++ native build step).
+
+### Server Modes (`--mode full | general`)
+
+- **`--mode full` (default):** Exposes all **14 tools, 3 resources, 2 prompts** (Cognitive Memory + SIM/CRSI) — ideal for coding agents, debugging, prompt engineering, and iterative benchmarks.
+- **`--mode general`:** Exposes only the **6 general cognitive memory tools** (`memory_store`, `memory_query`, `memory_feedback`, `strategy_record`, `conflict_manage`, `vault_status`) + `engram://vault/summary` — clean and focused for Claude Desktop, research, writing, and product workflows.
+
+Mode priority: `--mode <full|general>` > `EVO_ENGRAM_MODE` env var > `full`.
 
 ### Build locally
 
@@ -141,18 +148,53 @@ Vault path priority: `--vault <path>` > `EVO_ENGRAM_VAULT` env var > `<cwd>/.evo
 
 ---
 
-## Auto-Use Protocol (`AGENTS.md` / `CLAUDE.md`)
+## Auto-Use Protocol (`init-rules` CLI + Claude Code Hook)
 
-MCP servers are passive tools — to make your coding agent (local or cloud) use `evo-engram` automatically on every session without manual reminders, copy this block into your project's `AGENTS.md` or `CLAUDE.md`:
+MCP servers are passive tools — to make any coding agent (local or cloud) query and update memory automatically without manual reminders, generate or update your project's rules file in 1 command (idempotent, preserves existing notes):
+
+```bash
+# Generates/updates AGENTS.md, CLAUDE.md, and .cursorrules in one command
+node /path/to/evo-engram/dist/index.js init-rules --target all --mode full
+
+# Or for general non-coding projects (Cognitive Memory only)
+node /path/to/evo-engram/dist/index.js init-rules --target agents,claude --mode general
+```
+
+### Optional: Claude Code `SessionStart` Hook (`.claude/settings.json`)
+
+For automatic session reminders in Claude Code, add a lightweight `SessionStart` hook:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo 'Reminder: Query evo-engram (memory_query + sim_get_context) before proposing changes, and record predictions before running tests.'"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Or copy this block manually into your `AGENTS.md` / `CLAUDE.md`:
 
 ```markdown
+<!-- evo-engram:rules-start -->
 ## Persistent Memory & Self-Improvement (`evo-engram` MCP)
-- **Session start:** Call `memory_query` for the current task (and `sim_get_context` if an active SIM run exists) before proposing architectural changes or debugging recurring failures.
+- **Session start:** Call `memory_query` with 2-4 conceptual keywords/synonyms for the current task (e.g., `"login auth oauth session"`) before proposing architectural changes or debugging recurring failures.
+- **When storing memories (`memory_store`):** Include conceptual `tags`, synonym `aliases` (alternate search terms), and `related_ids` to link closely related notes into the 1-hop concept graph.
 - **When debugging / iterating on a harness or workflow:**
-  1. Call `sim_record_prediction` *before* running tests/evals (cite an existing `problem_id` or open a new `root_cause`; merge if `similar_problems` flags a duplicate).
-  2. Run tests/verification, then call `sim_record_outcome` with observed `fixed`, `missed`, `regressed`, `passed/total`, and `accepted`.
-  3. Never repeat a direction flagged with `ANTI-THRASHING WARNING` without fundamentally revising the root cause.
-- **Session end:** Store durable architectural facts/preferences with `memory_store`, reinforce reusable lessons with `strategy_record`, and refresh `EVOLUTION.md` via `sim_report` after SIM milestones.
+  1. Call `sim_get_context` for any active SIM run before editing.
+  2. Call `sim_record_prediction` *before* running tests/evals (cite an existing `problem_id` or open a new `root_cause`; merge if `similar_problems` flags a duplicate).
+  3. Run tests/verification, then call `sim_record_outcome` with observed `fixed`, `missed`, `regressed`, `passed/total`, and `accepted`.
+  4. Never repeat a direction flagged with `ANTI-THRASHING WARNING` without fundamentally revising the root cause.
+- **Session end:** Store durable facts/preferences with `memory_store`, reinforce reusable lessons with `strategy_record`, and refresh `EVOLUTION.md` via `sim_report` after SIM milestones.
+<!-- evo-engram:rules-end -->
 ```
 
 ---
@@ -242,8 +284,8 @@ Verified end-to-end across **3 distinct coding agents** sharing a single `evo-en
 
 ## Trade-offs & Roadmap
 
-- **Lexical vs. Vector Retrieval (v1 trade-off):** To stay zero-Docker, zero-API-key, and sub-3ms fast, v1 uses SQLite FTS5 BM25 + token/bigram Jaccard + 5-signal composite reranking. Pure synonyms with zero shared keywords (e.g., storing `"PostgreSQL"` and querying `"relational database"`) rely on tags or phrasing overlap. Optional local ONNX embeddings are planned for v2 without changing the Markdown vault format.
-- **Zero-Config Multi-Agent Discipline:** Because MCP tools are passive, adding the `AGENTS.md` / `CLAUDE.md` protocol above ensures local and cloud models consistently run `sim_record_prediction` before tests and `sim_record_outcome` afterward.
+- **Zero-VRAM Semantic Recall vs. Vector Embeddings:** To stay zero-Docker, zero-API-key, and sub-3ms fast, `evo-engram` bridges lexical gaps using three zero-embedding techniques: SQLite FTS5 `porter unicode61` stemming, Host-LLM conceptual `aliases` at write time (e.g., storing `"OAuth PKCE"` with `aliases: ["login", "auth", "session"]`), and **1-hop `related_ids` concept graph expansion**. For users with tens of thousands of unstructured non-technical notes, optional pluggable local embeddings (Ollama / ONNX) remain on the v2 roadmap without changing the Markdown vault format.
+- **Zero-Config Multi-Agent Discipline:** Because MCP tools are passive, run `evo-engram init-rules --target all` once per project (or add the Claude Code `SessionStart` hook above) so local and cloud models consistently query memory and follow the SIM prediction-outcome loop.
 
 ---
 

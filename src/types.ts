@@ -20,6 +20,9 @@ export function safeIdSchema(description?: string) {
 
 export const SafeIdSchema = safeIdSchema();
 
+export const ServerModeSchema = z.enum(['full', 'general']);
+export type ServerMode = z.infer<typeof ServerModeSchema>;
+
 // ---- Task Memory Types ----
 
 export const MemoryCategorySchema = z.enum(['preferences', 'facts', 'technical', 'general']);
@@ -45,6 +48,8 @@ export const MemoryFrontmatterSchema = z.object({
   source: MemorySourceSchema.default('direct'),
   role: AgentRoleSchema.default('general'),
   tags: z.array(z.string()).default([]),
+  aliases: z.array(z.string()).default([]),
+  related_ids: z.array(SafeIdSchema).default([]),
   archived: z.boolean().default(false),
   created_at: z.string(),
   last_accessed: z.string(),
