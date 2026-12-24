@@ -76,7 +76,15 @@ export class VaultIndexDb {
     try {
       this.db = this.initConnection();
       return this.db;
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isBusy = /SQLITE_BUSY|database is locked|EBUSY|EPERM/i.test(msg);
+      if (isBusy) {
+        // Another process holds a brief write lock during initialization; retry without deleting the DB.
+        this.close();
+        this.db = this.initConnection();
+        return this.db;
+      }
       this.resetFiles();
       this.db = this.initConnection();
       return this.db;
@@ -86,8 +94,9 @@ export class VaultIndexDb {
   private initConnection(): DatabaseSync {
     const conn = new DatabaseSync(this.dbPath);
     try {
-      conn.exec('PRAGMA journal_mode = WAL;');
+      // Set busy_timeout FIRST so concurrent processes wait cleanly before PRAGMA journal_mode = WAL
       conn.exec('PRAGMA busy_timeout = 5000;');
+      conn.exec('PRAGMA journal_mode = WAL;');
       conn.exec('PRAGMA synchronous = NORMAL;');
 
       // Verify schema version if schema_meta exists
@@ -246,9 +255,10 @@ export class VaultIndexDb {
 
   private resetFiles(): void {
     this.close();
-    fs.rmSync(this.dbPath, { force: true });
-    fs.rmSync(`${this.dbPath}-wal`, { force: true });
-    fs.rmSync(`${this.dbPath}-shm`, { force: true });
+    const rmOpts = { force: true, maxRetries: 5, retryDelay: 50 };
+    fs.rmSync(this.dbPath, rmOpts);
+    fs.rmSync(`${this.dbPath}-wal`, rmOpts);
+    fs.rmSync(`${this.dbPath}-shm`, rmOpts);
   }
 
   rebuild(): void {

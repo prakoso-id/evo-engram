@@ -7,5 +7,5 @@ export function createTempVault(prefix = 'evo-engram-test-'): string {
 }
 
 export function cleanupTempVault(vaultPath: string): void {
-  fs.rmSync(vaultPath, { recursive: true, force: true });
+  fs.rmSync(vaultPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 }
