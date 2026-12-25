@@ -119,10 +119,17 @@ describe('Task 7: Opt-In Local Semantic Search (Hybrid BM25 + RRF)', () => {
   });
 
   it('gracefully falls back to pure FTS5 when local semantic endpoint is unreachable', async () => {
+    // Obtain a guaranteed-unused ephemeral port so ECONNREFUSED returns immediately on all OSes
+    const tmpSrv = http.createServer();
+    await new Promise<void>((resolve) => tmpSrv.listen(0, '127.0.0.1', () => resolve()));
+    const addr = tmpSrv.address();
+    const closedPort = typeof addr === 'object' && addr ? addr.port : 1;
+    await new Promise<void>((resolve) => tmpSrv.close(() => resolve()));
+
     const vault = makeTmp('sem-offline');
     const sync = new VaultSync(vault);
     try {
-      const provider = createSemanticProvider('openai:http://127.0.0.1:1/v1|offline-model');
+      const provider = createSemanticProvider(`openai:http://127.0.0.1:${closedPort}/v1|offline-model`);
       const mem = new MemoryService(
         sync,
         new StrategyService(sync),
