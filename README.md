@@ -1,5 +1,10 @@
 # Evo-Engram
 
+[![CI](https://github.com/prakoso-id/evo-engram/actions/workflows/ci.yml/badge.svg)](https://github.com/prakoso-id/evo-engram/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/evo-engram.svg)](https://www.npmjs.com/package/evo-engram)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+[![Node >=22.15](https://img.shields.io/badge/node-%3E%3D22.15-brightgreen.svg)](https://nodejs.org/)
+
 **Universal, local-first MCP memory server for any LLM** — combining **git-native plain Markdown**, **cognitive memory scoring**, and Google's **Self-Improvement Memory (SIM / CRSI)** paper ([arXiv:2611.18856v2](https://arxiv.org/abs/2611.18856)).
 
 Zero Docker. Zero external databases. Zero extra LLM/embedding API keys. Zero proprietary app lock-in. **100% MIT open-source.**
@@ -14,7 +19,7 @@ Most AI memory systems force a bad trade-off:
 
 **Evo-Engram bridges both worlds with 3 pillars in 1 lightweight MCP server:**
 
-1. **Git-Native Plain Markdown Vault (Source of Truth)** — Every memory, strategy, conflict, and SIM record is a standard `.md` file with YAML frontmatter and standard relative links. Open, edit, or `git commit` in VS Code, GitHub, Neovim, or any editor — no Obsidian required.
+1. **Git-Native Plain Markdown Vault (Source of Truth)** — Every memory, strategy, conflict, and SIM record is an open-standard `.md` file with YAML frontmatter and relative links. Open, review in PRs, or `git commit` using GitHub, VS Code, Neovim, or any text editor.
 2. **Cognitive Memory Engine (Hidden `node:sqlite` FTS5 Index)** — Automatically synced and 100% rebuildable from Markdown. Brings `porter unicode61` stemming, Host-LLM synonym `aliases`, **1-hop `related_ids` concept graph expansion**, write filtering (`importance >= 0.15`), token+bigram novelty dedup, 5-signal composite reranking, 4-signal confidence with time decay, EMA strategy reinforcement, conflict/hypothesis tracking (`open → leaning → resolved`), and deterministic token-budgeted compression — while keeping `memory_query` a **pure read** that never dirties `git status`.
 3. **Self-Improvement Memory (SIM) + 5 Real-World Upgrades over `arXiv:2611.18856v2`:**
    - **Token-Budgeted SIM Compression:** Full-inject while under budget (§3.2); automatically compresses older/resolved entries when over budget while prioritizing matching `(domain, benchmark, policy_model)` provenance.
@@ -36,18 +41,9 @@ Most AI memory systems force a bad trade-off:
 
 Mode priority: `--mode <full|general>` > `EVO_ENGRAM_MODE` env var > `full`.
 
-### Build locally
+### Connect to Any AI Agent via `npx` (MCP `stdio`)
 
-```bash
-git clone https://github.com/prakoso-id/evo-engram.git
-cd evo-engram
-npm install
-npm run build
-```
-
-### Connect to Any AI Coding Agent (MCP `stdio`)
-
-`evo-engram` speaks standard MCP over `stdio` with flat JSON Schemas (zero `$ref` ambiguity) so it works across **Claude Code, OpenCode, Antigravity CLI, Cursor, Windsurf, Gemini CLI, and Codex** — with both cloud and local LLMs (Ollama, llama.cpp, PolyStrata, LM Studio).
+`evo-engram` is published on npm with verified SLSA provenance and speaks standard MCP over `stdio` with flat JSON Schemas (zero `$ref` ambiguity) — working across **Claude Code, OpenCode, Antigravity CLI, Cursor, Windsurf, Gemini CLI, Codex, and Claude Desktop**, with both cloud and local LLMs (Ollama, llama.cpp, PolyStrata, LM Studio).
 
 #### 1. Claude Code
 
@@ -127,7 +123,51 @@ Add the standard `mcpServers` block to your client's MCP config (`~/.cursor/mcp.
 }
 ```
 
+#### 5. Claude Desktop (Non-Coding: Research, Writing, PM — `--mode general`)
+
+Add to `claude_desktop_config.json` (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows):
+
+```json
+{
+  "mcpServers": {
+    "evo-engram": {
+      "command": "npx",
+      "args": ["-y", "evo-engram", "--mode", "general", "--vault", "/path/to/my-notes/.evo-engram"]
+    }
+  }
+}
+```
+
 Vault path priority: `--vault <path>` > `EVO_ENGRAM_VAULT` env var > `<cwd>/.evo-engram`.
+
+---
+
+## Verify in 10 Seconds (Try Your First Prompt)
+
+Once connected, paste this into your AI chat:
+
+> *"Store in evo-engram that this repo uses pnpm and strict TypeScript (aliases: package-manager, build-tool), then check `vault_status`."*
+
+Then inspect your vault anytime straight from your terminal:
+
+```bash
+npx -y evo-engram status
+```
+
+Inside `.evo-engram/memories/technical/`, you'll see a clean, human-readable Markdown file ready for `git commit`:
+
+```markdown
+---
+id: mem_a1b2c3d4
+kind: memory
+category: technical
+importance: 0.85
+tags: [pnpm, typescript]
+aliases: [package-manager, build-tool]
+---
+
+This repository uses pnpm and strict TypeScript.
+```
 
 ---
 
@@ -214,7 +254,7 @@ Human notes placed outside `<!-- evo-engram:auto-start -->` / `<!-- evo-engram:a
 
 | Tool | Description |
 |---|---|
-| `memory_store` | Store a fact/preference/technical note (write filter + novelty dedup) or archive/unarchive by `archive_id`. |
+| `memory_store` | Store a fact/preference/technical note (`tags`, synonym `aliases`, 1-hop `related_ids`, write filter + numeric/negation-safe dedup), update in-place by `id`, or archive/unarchive by `archive_id`. |
 | `memory_query` | Pure-read retrieval across memories (75% budget), strategies (15%), and active conflicts (10%) with 5-signal reranking & deterministic compression. |
 | `memory_feedback` | Record `helpful: boolean` feedback to shift confidence & Bayesian ranking boosts. |
 | `strategy_record` | Create a reusable strategy or reinforce an existing one via EMA (`alpha = 0.2`). |
@@ -272,9 +312,12 @@ Verified end-to-end across **3 distinct coding agents** sharing a single `evo-en
 
 ---
 
-## Development & Tests
+## Development & Build from Source
 
 ```bash
+git clone https://github.com/prakoso-id/evo-engram.git
+cd evo-engram
+npm install
 npm run build   # Compile TypeScript -> dist/
 npm test        # Run full Vitest suite (vault, scoring, task memory, SIM, context, report, MCP E2E, multi-process concurrency)
 ```

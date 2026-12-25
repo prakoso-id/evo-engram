@@ -2,21 +2,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { initAgentRules, type RulesTarget } from './cli/init-rules.js';
-import { createLogger } from './logger.js';
-import { createEvoEngramServer } from './mcp/server.js';
 import { ServerModeSchema, type ServerMode } from './types.js';
-
-const log = createLogger('cli');
 
 function readPackageVersion(): string {
   try {
     const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json');
     const raw = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return raw.version ?? '1.0.0';
+    return raw.version ?? '1.0.2';
   } catch {
-    return '1.0.0';
+    return '1.0.2';
   }
 }
 
@@ -27,6 +21,7 @@ Local-first universal MCP memory server (Plain Markdown + SQLite FTS5 + SIM/CRSI
 
 Usage:
   evo-engram [--vault <path>] [--mode <full|general>]
+  evo-engram status [--vault <path>] [--json]
   evo-engram init-rules [--target <agents|claude|cursor|all>] [--mode <full|general>] [--dir <path>]
   evo-engram --help | -h
   evo-engram --version | -v
@@ -34,6 +29,7 @@ Usage:
 Options:
   --vault <path>          Markdown vault directory (default: ./.evo-engram or $EVO_ENGRAM_VAULT)
   --mode <full|general>   Toolset mode: "full" (14 tools + SIM/CRSI) or "general" (6 cognitive tools)
+  --json                  Print machine-readable JSON (for the \`status\` command)
   --help, -h              Show this help message and exit
   --version, -v           Print version and exit
 
@@ -42,6 +38,34 @@ Environment Variables:
   EVO_ENGRAM_MODE         Default mode ("full" or "general") when --mode is omitted
   EVO_ENGRAM_LOG_LEVEL    Stderr pino log level (default: "warn")
 `;
+
+/**
+ * Verify Node.js >= 22.15.0 (first release bundling SQLite FTS5 inside `node:sqlite`)
+ * before dynamically loading SQLite modules so users on Node 20 LTS see a clear fix.
+ */
+export function assertSupportedNodeVersion(version: string = process.versions.node): void {
+  const parts = version.replace(/^v/, '').split('.');
+  const major = Number.parseInt(parts[0] ?? '0', 10);
+  const minor = Number.parseInt(parts[1] ?? '0', 10);
+
+  if (major > 22 || (major === 22 && minor >= 15)) {
+    return;
+  }
+
+  throw new Error(
+    `evo-engram requires Node.js >= 22.15.0 (v24+ recommended) for built-in SQLite FTS5. ` +
+      `Detected Node.js v${version}. Upgrade via: nvm install 24 && nvm use 24`,
+  );
+}
+
+export function formatInteractiveStdioBanner(vaultPath: string, mode: ServerMode): string {
+  return [
+    `evo-engram v${PACKAGE_VERSION} MCP server listening on stdio (mode: ${mode}, vault: ${vaultPath})`,
+    'This is an MCP stdio server — connect it from Claude Code, OpenCode, Cursor, Antigravity, or Claude Desktop.',
+    'Run `npx evo-engram --help` for CLI commands (`init-rules`, `status`), or press Ctrl+C to exit.',
+    '',
+  ].join('\n');
+}
 
 export function handleCliMetaFlags(argv: string[] = process.argv): {
   handled: boolean;
@@ -133,7 +157,8 @@ export function resolveServerMode(
   return parsed.data;
 }
 
-function runInitRulesCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): void {
+async function runInitRulesCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
+  const { initAgentRules } = await import('./cli/init-rules.js');
   const mode = resolveServerMode(argv, env);
   let targetArg = 'agents';
   let dir = cwd;
@@ -159,7 +184,7 @@ function runInitRulesCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string
           .map((t) => t.trim().toLowerCase())
           .filter(Boolean);
 
-  const validTargets: RulesTarget[] = [];
+  const validTargets: Array<'agents' | 'claude' | 'cursor'> = [];
   for (const t of rawTargets) {
     if (t === 'agents' || t === 'claude' || t === 'cursor') {
       validTargets.push(t);
@@ -179,6 +204,64 @@ function runInitRulesCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string
   );
 }
 
+async function runStatusCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
+  const vaultPath = resolveVaultPath(argv, env, cwd);
+  const asJson = argv.includes('--json');
+
+  if (!fs.existsSync(vaultPath)) {
+    const payload = { exists: false, vault_path: vaultPath };
+    if (asJson) {
+      process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+    } else {
+      process.stdout.write(
+        `No evo-engram vault found at ${vaultPath} yet.\nConnect an MCP client (or store your first memory) to initialize it.\n`,
+      );
+    }
+    return;
+  }
+
+  assertSupportedNodeVersion();
+  const [{ VaultSync }, { SimService }] = await Promise.all([
+    import('./vault/sync.js'),
+    import('./sim/sim-service.js'),
+  ]);
+
+  const sync = new VaultSync(vaultPath);
+  try {
+    const warnings = sync.ensureSynced();
+    const sim = new SimService(sync);
+    const counts = sync.db.getCounts();
+    const pendingAttempts = sim.getPendingAttemptsCount();
+    const thrashing = sim.getThrashingProblems();
+
+    const payload = {
+      exists: true,
+      vault_path: sync.vaultPath,
+      counts,
+      pending_attempts: pendingAttempts,
+      thrashing_problems: thrashing,
+      warnings,
+    };
+
+    if (asJson) {
+      process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+    } else {
+      const lines = [
+        `evo-engram vault: ${sync.vaultPath}`,
+        `  Memories:          ${counts.memories} active (${counts.archived_memories} archived)`,
+        `  Strategies:        ${counts.strategies}`,
+        `  Conflicts:         ${counts.active_conflicts} active (${counts.conflicts} total)`,
+        `  SIM Runs/Problems: ${counts.sim_runs} runs, ${counts.sim_problems} problems (${pendingAttempts} pending)`,
+        `  Thrashing Alerts:  ${thrashing.length}`,
+        `  Sync Warnings:     ${warnings.length}`,
+      ];
+      process.stdout.write(`${lines.join('\n')}\n`);
+    }
+  } finally {
+    sync.close();
+  }
+}
+
 export async function main(): Promise<void> {
   const meta = handleCliMetaFlags(process.argv);
   if (meta.handled) {
@@ -187,10 +270,24 @@ export async function main(): Promise<void> {
   }
 
   if (process.argv[2] === 'init-rules') {
-    runInitRulesCommand(process.argv, process.env, process.cwd());
+    await runInitRulesCommand(process.argv, process.env, process.cwd());
     return;
   }
 
+  if (process.argv[2] === 'status') {
+    await runStatusCommand(process.argv, process.env, process.cwd());
+    return;
+  }
+
+  assertSupportedNodeVersion();
+
+  const [{ StdioServerTransport }, { createLogger }, { createEvoEngramServer }] = await Promise.all([
+    import('@modelcontextprotocol/sdk/server/stdio.js'),
+    import('./logger.js'),
+    import('./mcp/server.js'),
+  ]);
+
+  const log = createLogger('cli');
   const vaultPath = resolveVaultPath();
   const mode = resolveServerMode();
   const { server, close } = createEvoEngramServer(vaultPath, { mode });
@@ -212,6 +309,10 @@ export async function main(): Promise<void> {
     close();
   });
 
+  if (process.stdin.isTTY) {
+    process.stderr.write(formatInteractiveStdioBanner(vaultPath, mode));
+  }
+
   log.info({ vaultPath, mode }, 'Starting evo-engram MCP server on stdio');
   await server.connect(transport);
 }
@@ -231,7 +332,8 @@ function isMainModule(): boolean {
 
 if (isMainModule()) {
   main().catch((err) => {
-    log.fatal({ err }, 'evo-engram server failed');
+    const msg = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`[evo-engram] Error: ${msg}\n`);
     process.exit(1);
   });
 }

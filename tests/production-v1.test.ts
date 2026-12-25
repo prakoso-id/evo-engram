@@ -12,7 +12,11 @@ import { ConflictService } from '../src/memory/conflict-service.js';
 import { MemoryService } from '../src/memory/memory-service.js';
 import { SimService } from '../src/sim/sim-service.js';
 import { buildSimContext } from '../src/sim/sim-context.js';
-import { handleCliMetaFlags } from '../src/index.js';
+import {
+  assertSupportedNodeVersion,
+  formatInteractiveStdioBanner,
+  handleCliMetaFlags,
+} from '../src/index.js';
 
 const tempDirs: string[] = [];
 function makeVault(): string {
@@ -335,5 +339,48 @@ describe('Production Readiness v1.0 Fixes', () => {
     ).rejects.toThrow(/Timed out/i);
 
     fs.rmSync(lockPath, { force: true });
+  });
+
+  it('#6a: assertSupportedNodeVersion accepts >=22.15 and 24.x, and gives friendly error for Node 20 / 22.13', () => {
+    expect(() => assertSupportedNodeVersion('24.16.0')).not.toThrow();
+    expect(() => assertSupportedNodeVersion('22.15.0')).not.toThrow();
+    expect(() => assertSupportedNodeVersion('23.0.0')).not.toThrow();
+    expect(() => assertSupportedNodeVersion('20.18.0')).toThrow(/Node\.js >= 22\.15/i);
+    expect(() => assertSupportedNodeVersion('22.13.1')).toThrow(/Node\.js >= 22\.15/i);
+  });
+
+  it('#6b: formatInteractiveStdioBanner guides humans running npx evo-engram directly in a TTY', () => {
+    const banner = formatInteractiveStdioBanner('/tmp/demo/.evo-engram', 'full');
+    expect(banner).toContain('MCP server');
+    expect(banner).toContain('--help');
+    expect(banner).toContain('/tmp/demo/.evo-engram');
+  });
+
+  it('#6c: CLI status command inspects missing and populated vaults without creating empty folders', async () => {
+    const dir = makeVault();
+    const missingVault = path.join(dir, 'nonexistent-vault');
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const binPath = path.join(repoRoot, 'dist', 'index.js');
+
+    const missingRes = spawnSync(process.execPath, [binPath, 'status', '--vault', missingVault], {
+      encoding: 'utf8',
+    });
+    expect(missingRes.status).toBe(0);
+    expect(missingRes.stdout).toMatch(/No evo-engram vault found/i);
+    expect(fs.existsSync(missingVault)).toBe(false);
+
+    // Populate vault and run `status --json`
+    const sync = new VaultSync(dir);
+    const memories = new MemoryService(sync, new StrategyService(sync), new ConflictService(sync));
+    await memories.store({ content: 'CLI status smoke test memory item', importance: 0.8 });
+    sync.close();
+
+    const jsonRes = spawnSync(process.execPath, [binPath, 'status', '--vault', dir, '--json'], {
+      encoding: 'utf8',
+    });
+    expect(jsonRes.status).toBe(0);
+    const parsed = JSON.parse(jsonRes.stdout) as { exists: boolean; counts: { memories: number } };
+    expect(parsed.exists).toBe(true);
+    expect(parsed.counts.memories).toBe(1);
   });
 });

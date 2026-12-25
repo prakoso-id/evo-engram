@@ -58,7 +58,7 @@ export function createEvoEngramServer(
 
   const server = new McpServer({
     name: 'evo-engram',
-    version: '1.0.1',
+    version: '1.0.2',
   });
 
   // =========================================================================
