@@ -83,18 +83,19 @@ export function computeVaultDiff(options: {
   if (!fs.existsSync(rawVaultAbs)) {
     throw new Error(`Vault directory does not exist: ${rawVaultAbs}`);
   }
-  const vaultAbs = fs.realpathSync(rawVaultAbs);
+  const vaultAbs = fs.realpathSync.native(rawVaultAbs);
 
   let repoRoot: string;
+  let vaultRelToRepo: string;
   try {
     const rawRoot = runGit(['rev-parse', '--show-toplevel'], vaultAbs).trim();
-    repoRoot = fs.realpathSync(path.resolve(rawRoot));
+    repoRoot = fs.realpathSync.native(path.resolve(rawRoot));
+    const prefix = runGit(['rev-parse', '--show-prefix'], vaultAbs).trim().replace(/\/+$/, '');
+    vaultRelToRepo = prefix || '.';
   } catch {
     throw new Error(`Vault path is not inside a Git repository: ${vaultAbs}`);
   }
 
-  const vaultRelNative = path.relative(repoRoot, vaultAbs) || '.';
-  const vaultRelToRepo = vaultRelNative.split(path.sep).join('/');
   const ref = options.ref?.trim() || 'HEAD';
 
   const entries: VaultDiffEntry[] = [];
