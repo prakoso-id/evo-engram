@@ -1,0 +1,383 @@
+{
+  "retrieval_corpus": [
+    {
+      "key": "oauth_pkce",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.92,
+      "tags": ["oauth", "security", "spa"],
+      "aliases": ["login", "sign in", "authentication", "sso"],
+      "content": "Browser SPAs must use OAuth 2.0 Authorization Code flow with PKCE S256 verifier instead of implicit grant."
+    },
+    {
+      "key": "token_rotation",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.88,
+      "tags": ["tokens", "security"],
+      "aliases": ["session renewal", "jwt refresh"],
+      "related_keys": ["oauth_pkce"],
+      "content": "Rotate refresh tokens on every redemption and revoke the full family on reuse detection."
+    },
+    {
+      "key": "sqlite_wal_win",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.9,
+      "tags": ["sqlite", "windows", "concurrency"],
+      "aliases": ["database locked", "ebusy", "wal lock"],
+      "content": "Execute PRAGMA busy_timeout = 5000 before PRAGMA journal_mode = WAL to avoid SQLITE_BUSY races on Windows."
+    },
+    {
+      "key": "node_fts5_ver",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.85,
+      "tags": ["node", "sqlite", "ci"],
+      "aliases": ["fts5 missing", "minimum node version"],
+      "related_keys": ["sqlite_wal_win"],
+      "content": "Require Node.js >= 22.15.0 because earlier 22.x builds omit the SQLite FTS5 extension."
+    },
+    {
+      "key": "pg_pooler",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.85,
+      "tags": ["postgres", "database", "infra"],
+      "aliases": ["connection limit", "too many clients", "pgbouncer"],
+      "content": "Run PgBouncer in transaction pooling mode in front of PostgreSQL 16 and disable prepared statements in Prisma."
+    },
+    {
+      "key": "pg_version_16",
+      "scope": "project",
+      "category": "facts",
+      "importance": 0.8,
+      "tags": ["postgres", "infra"],
+      "aliases": ["db version"],
+      "related_keys": ["pg_pooler"],
+      "content": "Production database runs PostgreSQL 16.4 on managed NVMe instances."
+    },
+    {
+      "key": "npm_oidc",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.86,
+      "tags": ["npm", "ci", "release"],
+      "aliases": ["trusted publishing", "provenance", "publish 403"],
+      "content": "Publish npm releases via GitHub Actions OIDC without setup-node registry-url so npm uses provenance without static tokens."
+    },
+    {
+      "key": "docker_digest",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.78,
+      "tags": ["docker", "security", "containers"],
+      "aliases": ["reproducible image", "base image pin"],
+      "content": "Pin all Dockerfile FROM base images by SHA256 digest rather than floating latest tags."
+    },
+    {
+      "key": "redis_eviction",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.82,
+      "tags": ["redis", "cache", "infra"],
+      "aliases": ["oom cache", "memory pressure"],
+      "content": "Configure Redis cache cluster with maxmemory-policy allkeys-lru and separate queue Redis with noeviction."
+    },
+    {
+      "key": "stripe_idempotency",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.9,
+      "tags": ["payments", "stripe", "api"],
+      "aliases": ["double charge", "retry billing", "checkout webhook"],
+      "content": "Attach deterministic Idempotency-Key headers derived from order_id on every Stripe PaymentIntent creation."
+    },
+    {
+      "key": "cors_preflight",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.76,
+      "tags": ["http", "browser", "api"],
+      "aliases": ["cross origin error", "options blocked"],
+      "content": "Allow explicit origins in Access-Control-Allow-Origin when Access-Control-Allow-Credentials is true; wildcard fails browsers."
+    },
+    {
+      "key": "symlink_realpath",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.84,
+      "tags": ["node", "cli", "npx"],
+      "aliases": ["bin entrypoint silent exit", "npm bin symlink"],
+      "content": "Compare fs.realpathSync(process.argv[1]) against fs.realpathSync(fileURLToPath(import.meta.url)) when detecting CLI execution under npx."
+    },
+    {
+      "key": "pref_ts_strict",
+      "scope": "global",
+      "category": "preferences",
+      "importance": 0.92,
+      "tags": ["typescript", "style"],
+      "aliases": ["coding preference", "strict types"],
+      "content": "Always enable TypeScript strict mode with noUncheckedIndexedAccess and avoid any casts."
+    },
+    {
+      "key": "pref_no_emoji",
+      "scope": "global",
+      "category": "preferences",
+      "importance": 0.88,
+      "tags": ["writing", "communication"],
+      "aliases": ["linkedin tone", "clean prose"],
+      "content": "Do not use emojis in LinkedIn posts, technical reports, or release notes."
+    },
+    {
+      "key": "pref_local_first",
+      "scope": "global",
+      "category": "preferences",
+      "importance": 0.9,
+      "tags": ["architecture", "privacy"],
+      "aliases": ["offline tools", "zero cloud"],
+      "content": "Prefer local-first tools using plain text files and SQLite over mandatory cloud SaaS dependencies."
+    },
+    {
+      "key": "k8s_pdb",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.75,
+      "tags": ["kubernetes", "reliability"],
+      "aliases": ["node drain downtime", "rolling upgrade"],
+      "content": "Define PodDisruptionBudget with minAvailable 1 for every stateless deployment with >= 2 replicas."
+    },
+    {
+      "key": "graphql_n1",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.8,
+      "tags": ["graphql", "performance"],
+      "aliases": ["slow resolvers", "batching queries"],
+      "content": "Wrap nested GraphQL field resolvers in per-request DataLoader instances to eliminate N+1 SQL queries."
+    },
+    {
+      "key": "react_memo_trap",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.72,
+      "tags": ["react", "frontend", "performance"],
+      "aliases": ["unnecessary rerender"],
+      "content": "Profile React renders before adding useMemo; unstable inline object props defeat React.memo."
+    },
+    {
+      "key": "grpc_deadlines",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.81,
+      "tags": ["grpc", "microservices", "timeout"],
+      "aliases": ["hanging rpc", "cascade failure"],
+      "content": "Propagate explicit deadlines on every outbound gRPC call so upstream timeouts cancel downstream work."
+    },
+    {
+      "key": "vitest_esm_win",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.84,
+      "tags": ["vitest", "windows", "esm"],
+      "aliases": ["err_unsupported_esm_url_scheme", "dynamic import drive letter"],
+      "content": "Convert Windows file paths using pathToFileURL(absPath).href before passing them to dynamic import()."
+    },
+    {
+      "key": "s3_presigned",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.79,
+      "tags": ["aws", "storage", "uploads"],
+      "aliases": ["large file upload", "direct browser upload"],
+      "content": "Issue 5-minute S3 presigned PUT URLs with Content-Length range conditions for browser uploads."
+    },
+    {
+      "key": "kafka_dlq",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.82,
+      "tags": ["kafka", "messaging", "reliability"],
+      "aliases": ["poison pill message", "consumer crash loop"],
+      "content": "Route non-retriable deserialization failures to a dead-letter topic after 3 bounded retries."
+    },
+    {
+      "key": "rate_limit_tb",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.77,
+      "tags": ["api", "security", "throttling"],
+      "aliases": ["429 abuse protection", "burst traffic"],
+      "content": "Enforce token-bucket rate limiting per API key at the edge gateway with Retry-After headers."
+    },
+    {
+      "key": "tls_hsts",
+      "scope": "project",
+      "category": "technical",
+      "importance": 0.74,
+      "tags": ["security", "https"],
+      "aliases": ["ssl downgrade", "transport security"],
+      "content": "Send Strict-Transport-Security max-age=31536000 with includeSubDomains on all HTTPS responses."
+    }
+  ],
+  "retrieval_queries": [
+    { "query": "user login flow for SPA", "expected_keys": ["oauth_pkce"], "type": "synonym_alias" },
+    { "query": "refresh token reuse and oauth login", "expected_keys": ["token_rotation", "oauth_pkce"], "type": "graph_and_alias" },
+    { "query": "database locked error on Windows", "expected_keys": ["sqlite_wal_win"], "type": "synonym_alias" },
+    { "query": "fts5 missing module error", "expected_keys": ["node_fts5_ver"], "type": "synonym_alias" },
+    { "query": "too many clients postgres", "expected_keys": ["pg_pooler"], "type": "synonym_alias" },
+    { "query": "npm publish 403 provenance without token", "expected_keys": ["npm_oidc"], "type": "synonym_alias" },
+    { "query": "prevent double charge on checkout retry", "expected_keys": ["stripe_idempotency"], "type": "synonym_alias" },
+    { "query": "npx bin symlink exits silently", "expected_keys": ["symlink_realpath"], "type": "synonym_alias" },
+    { "query": "cross origin credentials blocked in browser", "expected_keys": ["cors_preflight"], "type": "synonym_alias" },
+    { "query": "coding preference strict typescript", "expected_keys": ["pref_ts_strict"], "type": "layered_global" },
+    { "query": "linkedin writing tone clean prose", "expected_keys": ["pref_no_emoji"], "type": "layered_global" },
+    { "query": "offline local tools zero cloud", "expected_keys": ["pref_local_first"], "type": "layered_global" },
+    { "query": "redis memory pressure eviction policy", "expected_keys": ["redis_eviction"], "type": "keyword_and_alias" },
+    { "query": "slow graphql nested resolvers", "expected_keys": ["graphql_n1"], "type": "synonym_alias" },
+    { "query": "windows dynamic import drive letter scheme", "expected_keys": ["vitest_esm_win"], "type": "synonym_alias" },
+    { "query": "direct browser large file upload", "expected_keys": ["s3_presigned"], "type": "synonym_alias" },
+    { "query": "kafka poison pill consumer crash loop", "expected_keys": ["kafka_dlq"], "type": "synonym_alias" },
+    { "query": "hanging rpc cascade timeout", "expected_keys": ["grpc_deadlines"], "type": "synonym_alias" },
+    { "query": "rolling upgrade node drain downtime", "expected_keys": ["k8s_pdb"], "type": "synonym_alias" },
+    { "query": "429 burst traffic throttling", "expected_keys": ["rate_limit_tb"], "type": "synonym_alias" },
+    { "query": "pinning docker base images reproducibly", "expected_keys": ["docker_digest"], "type": "stemming" },
+    { "query": "unnecessary react rerendering", "expected_keys": ["react_memo_trap"], "type": "stemming" },
+    { "query": "ssl downgrade transport header", "expected_keys": ["tls_hsts"], "type": "synonym_alias" },
+    { "query": "token renewal session", "expected_keys": ["token_rotation"], "type": "synonym_alias" }
+  ],
+  "crsi_handoff_scenarios": [
+    {
+      "id": "scn-01",
+      "name": "Windows SQLite WAL EBUSY under 4-process concurrency",
+      "domain": "debugging",
+      "files": ["src/vault/index-db.ts"],
+      "candidates": [
+        { "id": "c1", "what": "Delete cache.sqlite on any open error", "fixes": false, "regresses": true, "cost_tokens": 1800 },
+        { "id": "c2", "what": "Increase sleep retry loop around open()", "fixes": false, "regresses": false, "cost_tokens": 1600 },
+        { "id": "c3", "what": "Set PRAGMA busy_timeout=5000 before PRAGMA journal_mode=WAL and never unlink on SQLITE_BUSY", "fixes": true, "regresses": false, "cost_tokens": 1400 }
+      ]
+    },
+    {
+      "id": "scn-02",
+      "name": "npx symlink entrypoint silently exits without running CLI",
+      "domain": "coding",
+      "files": ["src/index.ts"],
+      "candidates": [
+        { "id": "c1", "what": "Check process.argv[1].endsWith('index.js')", "fixes": false, "regresses": false, "cost_tokens": 1400 },
+        { "id": "c2", "what": "Use path.resolve on process.argv[1] vs import.meta.url", "fixes": false, "regresses": false, "cost_tokens": 1500 },
+        { "id": "c3", "what": "Normalize both paths with fs.realpathSync before equality check", "fixes": true, "regresses": false, "cost_tokens": 1200 }
+      ]
+    },
+    {
+      "id": "scn-03",
+      "name": "FTS5 bm25 normalization inverted ranking order",
+      "domain": "coding",
+      "files": ["src/memory/memory-service.ts"],
+      "candidates": [
+        { "id": "c1", "what": "Multiply bm25 by -1 and clamp to [0,1]", "fixes": false, "regresses": true, "cost_tokens": 1700 },
+        { "id": "c2", "what": "Use 1 / (1 + Math.abs(bm25))", "fixes": false, "regresses": false, "cost_tokens": 1500 },
+        { "id": "c3", "what": "Normalize monotonically as Math.abs(bm25) / maxAbsBm25 per query", "fixes": true, "regresses": false, "cost_tokens": 1300 }
+      ]
+    },
+    {
+      "id": "scn-04",
+      "name": "VaultSync deletes newly moved category memory row",
+      "domain": "debugging",
+      "files": ["src/vault/sync.ts"],
+      "candidates": [
+        { "id": "c1", "what": "Skip deleteIndexedFile when entity_id matches", "fixes": false, "regresses": true, "cost_tokens": 1900 },
+        { "id": "c2", "what": "Rebuild entire SQLite DB on every memory_store", "fixes": false, "regresses": false, "cost_tokens": 1800 },
+        { "id": "c3", "what": "Delete removed paths BEFORE upserting new/moved paths in transaction", "fixes": true, "regresses": false, "cost_tokens": 1300 }
+      ]
+    },
+    {
+      "id": "scn-05",
+      "name": "Novelty dedup merges PostgreSQL 15 and PostgreSQL 16 facts",
+      "domain": "coding",
+      "files": ["src/memory/scoring.ts"],
+      "candidates": [
+        { "id": "c1", "what": "Raise NOVELTY_THRESHOLD from 0.85 to 0.99", "fixes": false, "regresses": true, "cost_tokens": 1500 },
+        { "id": "c2", "what": "Disable dedup for technical category", "fixes": false, "regresses": true, "cost_tokens": 1400 },
+        { "id": "c3", "what": "Add hasCriticalTokenConflict guard for numeric/version and negation diffs", "fixes": true, "regresses": false, "cost_tokens": 1450 }
+      ]
+    },
+    {
+      "id": "scn-06",
+      "name": "npm OIDC publish fails 404/403 in GitHub Actions",
+      "domain": "debugging",
+      "files": [".github/workflows/publish.yml"],
+      "candidates": [
+        { "id": "c1", "what": "Add NODE_AUTH_TOKEN secret placeholder to setup-node", "fixes": false, "regresses": false, "cost_tokens": 1600 },
+        { "id": "c2", "what": "Pass --provenance with setup-node registry-url set", "fixes": false, "regresses": false, "cost_tokens": 1550 },
+        { "id": "c3", "what": "Remove registry-url from setup-node, upgrade npm@latest, use OIDC Trusted Publisher", "fixes": true, "regresses": false, "cost_tokens": 1300 }
+      ]
+    },
+    {
+      "id": "scn-07",
+      "name": "Windows dynamic import fails with ERR_UNSUPPORTED_ESM_URL_SCHEME",
+      "domain": "debugging",
+      "files": ["tests/concurrency.test.ts"],
+      "candidates": [
+        { "id": "c1", "what": "Replace backslashes with forward slashes manually", "fixes": false, "regresses": false, "cost_tokens": 1400 },
+        { "id": "c2", "what": "Prepend file:// string concatenation to path", "fixes": false, "regresses": false, "cost_tokens": 1350 },
+        { "id": "c3", "what": "Use node:url pathToFileURL(absPath).href for cross-platform ESM imports", "fixes": true, "regresses": false, "cost_tokens": 1150 }
+      ]
+    },
+    {
+      "id": "scn-08",
+      "name": "TOCTOU race stealing stale vault lockfile",
+      "domain": "debugging",
+      "files": ["src/vault/lock.ts"],
+      "candidates": [
+        { "id": "c1", "what": "Call unlinkSync then writeFileSync with wx flag", "fixes": false, "regresses": true, "cost_tokens": 1750 },
+        { "id": "c2", "what": "Use mtime > 5s without PID liveness check", "fixes": false, "regresses": true, "cost_tokens": 1600 },
+        { "id": "c3", "what": "Store pid:nonce owner token, check PID liveness, reclaim via atomic renameSync", "fixes": true, "regresses": false, "cost_tokens": 1500 }
+      ]
+    },
+    {
+      "id": "scn-09",
+      "name": "OpenCode renders reused Zod schemas as unknown via JSON Schema $ref",
+      "domain": "coding",
+      "files": ["src/types.ts"],
+      "candidates": [
+        { "id": "c1", "what": "Inline regex manually on a few fields", "fixes": false, "regresses": false, "cost_tokens": 1500 },
+        { "id": "c2", "what": "Disable zod validation on MCP server", "fixes": false, "regresses": true, "cost_tokens": 1300 },
+        { "id": "c3", "what": "Export safeIdSchema() factory producing fresh Zod instance per field", "fixes": true, "regresses": false, "cost_tokens": 1250 }
+      ]
+    },
+    {
+      "id": "scn-10",
+      "name": "sim_get_context exceeds strict max_tokens on large single problem",
+      "domain": "coding",
+      "files": ["src/sim/sim-context.ts"],
+      "candidates": [
+        { "id": "c1", "what": "Drop oldest problems only without clamping individual problem body", "fixes": false, "regresses": false, "cost_tokens": 1600 },
+        { "id": "c2", "what": "Strip the 8 Appendix D.2 rules to save tokens", "fixes": false, "regresses": true, "cost_tokens": 1500 },
+        { "id": "c3", "what": "Add Pass 3 hard character-clamping preserving verbatim guidance rules", "fixes": true, "regresses": false, "cost_tokens": 1400 }
+      ]
+    },
+    {
+      "id": "scn-11",
+      "name": "Path traversal via run_id '..' in sim_transfer_json overwrite",
+      "domain": "debugging",
+      "files": ["src/types.ts"],
+      "candidates": [
+        { "id": "c1", "what": "Strip slashes from run_id only", "fixes": false, "regresses": false, "cost_tokens": 1400 },
+        { "id": "c2", "what": "Check run_id.includes('/')", "fixes": false, "regresses": false, "cost_tokens": 1300 },
+        { "id": "c3", "what": "Refine SafeIdSchema to reject '.' and '..' plus verify path stays inside sim dir", "fixes": true, "regresses": false, "cost_tokens": 1250 }
+      ]
+    },
+    {
+      "id": "scn-12",
+      "name": "Cross-model handoff loses thrashing warning after sim_carry_over",
+      "domain": "coding",
+      "files": ["src/sim/sim-service.ts"],
+      "candidates": [
+        { "id": "c1", "what": "Freeze problem status as thrashing permanently on carry-over", "fixes": false, "regresses": true, "cost_tokens": 1700 },
+        { "id": "c2", "what": "Drop failed attempts during carry-over to start clean", "fixes": false, "regresses": true, "cost_tokens": 1550 },
+        { "id": "c3", "what": "Reset status to active on carry-over while deriving lineage-aware thrashing alerts from attempt history", "fixes": true, "regresses": false, "cost_tokens": 1450 }
+      ]
+    }
+  ]
+}

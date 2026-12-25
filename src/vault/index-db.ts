@@ -18,7 +18,23 @@ import type {
   StrategyRecord,
 } from '../types.js';
 
-const SCHEMA_VERSION = '2';
+const SCHEMA_VERSION = '3';
+
+export interface MemoryRuntimeStats {
+  memory_id: string;
+  usage_delta: number;
+  helpful_delta: number;
+  unhelpful_delta: number;
+  last_accessed: string | null;
+}
+
+export interface MemoryEmbeddingRow {
+  memory_id: string;
+  model: string;
+  content_hash: string;
+  vector: number[];
+  updated_at: string;
+}
 
 export interface FileIndexRow {
   path: string;
@@ -249,6 +265,23 @@ export class VaultIndexDb {
         name,
         attempts_text,
         tokenize = 'porter unicode61'
+      );
+
+      CREATE TABLE IF NOT EXISTS memory_runtime_stats (
+        memory_id TEXT PRIMARY KEY,
+        usage_delta INTEGER NOT NULL DEFAULT 0,
+        helpful_delta INTEGER NOT NULL DEFAULT 0,
+        unhelpful_delta INTEGER NOT NULL DEFAULT 0,
+        last_accessed TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS memory_embeddings (
+        memory_id TEXT NOT NULL,
+        model TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        vector_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (memory_id, model)
       );
     `);
   }
@@ -826,6 +859,83 @@ export class VaultIndexDb {
       attempts: JSON.parse(String(row.attempts_json || '[]')) as SimAttemptRecord[],
       file_path: String(row.file_path),
     };
+  }
+
+  // ---- Runtime Stats (Git-Friendly Volatile Counters) ----
+
+  bumpMemoryRuntimeStats(input: {
+    memoryId: string;
+    usageDelta?: number;
+    helpfulDelta?: number;
+    unhelpfulDelta?: number;
+    lastAccessed?: string;
+  }): void {
+    const conn = this.open();
+    conn
+      .prepare(
+        `INSERT INTO memory_runtime_stats (memory_id, usage_delta, helpful_delta, unhelpful_delta, last_accessed)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(memory_id) DO UPDATE SET
+           usage_delta = usage_delta + excluded.usage_delta,
+           helpful_delta = helpful_delta + excluded.helpful_delta,
+           unhelpful_delta = unhelpful_delta + excluded.unhelpful_delta,
+           last_accessed = COALESCE(excluded.last_accessed, memory_runtime_stats.last_accessed)`,
+      )
+      .run(
+        input.memoryId,
+        input.usageDelta ?? 0,
+        input.helpfulDelta ?? 0,
+        input.unhelpfulDelta ?? 0,
+        input.lastAccessed ?? null,
+      );
+  }
+
+  getAllMemoryRuntimeStats(): Map<string, MemoryRuntimeStats> {
+    const conn = this.open();
+    const rows = conn.prepare('SELECT * FROM memory_runtime_stats').all() as Array<
+      Record<string, unknown>
+    >;
+    const map = new Map<string, MemoryRuntimeStats>();
+    for (const r of rows) {
+      map.set(String(r.memory_id), {
+        memory_id: String(r.memory_id),
+        usage_delta: Number(r.usage_delta ?? 0),
+        helpful_delta: Number(r.helpful_delta ?? 0),
+        unhelpful_delta: Number(r.unhelpful_delta ?? 0),
+        last_accessed: r.last_accessed ? String(r.last_accessed) : null,
+      });
+    }
+    return map;
+  }
+
+  // ---- Local Semantic Embeddings Cache ----
+
+  getMemoryEmbeddings(model: string): Map<string, MemoryEmbeddingRow> {
+    const conn = this.open();
+    const rows = conn
+      .prepare('SELECT * FROM memory_embeddings WHERE model = ?')
+      .all(model) as Array<Record<string, unknown>>;
+    const map = new Map<string, MemoryEmbeddingRow>();
+    for (const r of rows) {
+      map.set(String(r.memory_id), {
+        memory_id: String(r.memory_id),
+        model: String(r.model),
+        content_hash: String(r.content_hash),
+        vector: JSON.parse(String(r.vector_json || '[]')) as number[],
+        updated_at: String(r.updated_at),
+      });
+    }
+    return map;
+  }
+
+  upsertMemoryEmbedding(row: MemoryEmbeddingRow): void {
+    const conn = this.open();
+    conn
+      .prepare(
+        `INSERT OR REPLACE INTO memory_embeddings (memory_id, model, content_hash, vector_json, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(row.memory_id, row.model, row.content_hash, JSON.stringify(row.vector), row.updated_at);
   }
 
   // ---- Counts ----

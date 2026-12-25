@@ -8,9 +8,9 @@ function readPackageVersion(): string {
   try {
     const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json');
     const raw = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return raw.version ?? '1.0.2';
+    return raw.version ?? '1.1.0';
   } catch {
-    return '1.0.2';
+    return '1.1.0';
   }
 }
 
@@ -20,9 +20,18 @@ const HELP_TEXT = `evo-engram v${PACKAGE_VERSION}
 Local-first universal MCP memory server (Plain Markdown + SQLite FTS5 + SIM/CRSI)
 
 Usage:
-  evo-engram [--vault <path>] [--mode <full|general>]
+  evo-engram [--vault <path>] [--global-vault <path>] [--mode <full|general>] [--git-friendly] [--semantic <off|local-hash|ollama:model|openai:url|model>]
+  evo-engram setup [--client <auto|claude-code|claude-desktop|cursor|opencode|antigravity|all>] [--dir <path>] [--vault <path>] [--global-vault <path>] [--mode <full|general>] [--with-rules] [--with-hooks] [--dry-run]
   evo-engram status [--vault <path>] [--json]
+  evo-engram search <query> [--vault <path>] [--global-vault <path>] [--limit <n>] [--json]
+  evo-engram doctor [--vault <path>] [--fix] [--json]
+  evo-engram sleep [--vault <path>] [--apply] [--max-age-days <n>] [--json]
+  evo-engram inspect [--vault <path>] [--global-vault <path>] [--port <n>]
+  evo-engram sim-report [--vault <path>] [--write] [--json]
+  evo-engram diff [--vault <path>] [--ref <git-ref>] [--json]
   evo-engram init-rules [--target <agents|claude|cursor|all>] [--mode <full|general>] [--dir <path>]
+  evo-engram init-hooks [--target <claude|cursor|opencode|all>] [--dir <path>] [--vault <path>]
+  evo-engram hook-capture --event <post-tool|stop> [--vault <path>]
   evo-engram --help | -h
   evo-engram --version | -v
 
@@ -262,10 +271,470 @@ async function runStatusCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: str
   }
 }
 
+async function runSetupCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
+  const { ALL_SETUP_CLIENTS, runSetupWizard } = await import('./cli/setup.js');
+  const mode = resolveServerMode(argv, env);
+  let clientArg = 'auto';
+  let dir = cwd;
+  let explicitVault: string | undefined;
+  let explicitGlobalVault: string | undefined;
+  const withRules = argv.includes('--with-rules');
+  const withHooks = argv.includes('--with-hooks');
+  const dryRun = argv.includes('--dry-run');
+  const asJson = argv.includes('--json');
+
+  for (let i = 3; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--client' && argv[i + 1]) {
+      clientArg = argv[++i]!;
+    } else if (arg.startsWith('--client=')) {
+      clientArg = arg.slice('--client='.length);
+    } else if (arg === '--dir' && argv[i + 1]) {
+      dir = path.resolve(cwd, argv[++i]!);
+    } else if (arg.startsWith('--dir=')) {
+      dir = path.resolve(cwd, arg.slice('--dir='.length));
+    } else if (arg === '--vault' && argv[i + 1]) {
+      explicitVault = argv[++i]!;
+    } else if (arg.startsWith('--vault=')) {
+      explicitVault = arg.slice('--vault='.length);
+    } else if (arg === '--global-vault' && argv[i + 1]) {
+      explicitGlobalVault = argv[++i]!;
+    } else if (arg.startsWith('--global-vault=')) {
+      explicitGlobalVault = arg.slice('--global-vault='.length);
+    }
+  }
+
+  let clients: Array<(typeof ALL_SETUP_CLIENTS)[number]> | 'auto';
+  if (clientArg === 'auto') {
+    clients = 'auto';
+  } else if (clientArg === 'all') {
+    clients = [...ALL_SETUP_CLIENTS];
+  } else {
+    const raw = clientArg
+      .split(',')
+      .map((c) => c.trim().toLowerCase())
+      .filter(Boolean);
+    const valid: Array<(typeof ALL_SETUP_CLIENTS)[number]> = [];
+    for (const c of raw) {
+      if ((ALL_SETUP_CLIENTS as readonly string[]).includes(c)) {
+        valid.push(c as (typeof ALL_SETUP_CLIENTS)[number]);
+      } else {
+        throw new Error(
+          `Invalid --client "${c}": expected auto, all, or one of ${ALL_SETUP_CLIENTS.join(', ')}`,
+        );
+      }
+    }
+    clients = valid;
+  }
+
+  const summary = runSetupWizard({
+    clients,
+    dir,
+    vaultPath: explicitVault,
+    globalVaultPath: explicitGlobalVault,
+    mode,
+    withRules,
+    withHooks,
+    dryRun,
+  });
+
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+    return;
+  }
+
+  const lines = [
+    `[evo-engram] Setup ${dryRun ? '(dry-run) ' : ''}complete:`,
+    ...summary.actions.map(
+      (a) =>
+        `  - ${a.client}: ${a.status} -> ${a.configPath}${a.backupPath ? ` (backup: ${a.backupPath})` : ''}`,
+    ),
+  ];
+  if (summary.rulesUpdated.length > 0) {
+    lines.push('  Rules updated:');
+    for (const f of summary.rulesUpdated) lines.push(`    - ${f}`);
+  }
+  process.stdout.write(`${lines.join('\n')}\n`);
+}
+
+export function resolveGlobalVaultPath(
+  argv: string[] = process.argv,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): string | undefined {
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--global-vault') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error('--global-vault requires a path argument');
+      }
+      return path.resolve(cwd, next);
+    }
+    if (arg.startsWith('--global-vault=')) {
+      const val = arg.slice('--global-vault='.length);
+      if (!val) throw new Error('--global-vault= requires a non-empty path argument');
+      return path.resolve(cwd, val);
+    }
+  }
+
+  if (env.EVO_ENGRAM_GLOBAL_VAULT && env.EVO_ENGRAM_GLOBAL_VAULT.trim().length > 0) {
+    return path.resolve(cwd, env.EVO_ENGRAM_GLOBAL_VAULT.trim());
+  }
+
+  return undefined;
+}
+
+export function resolveSemanticSpec(
+  argv: string[] = process.argv,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--semantic') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error('--semantic requires a provider spec (off, local-hash, ollama:<model>, openai:<url>|<model>)');
+      }
+      return next.trim();
+    }
+    if (arg.startsWith('--semantic=')) {
+      return arg.slice('--semantic='.length).trim();
+    }
+  }
+  return env.EVO_ENGRAM_SEMANTIC?.trim() || undefined;
+}
+
+export function resolveGitFriendly(
+  argv: string[] = process.argv,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (argv.includes('--git-friendly')) return true;
+  const val = (env.EVO_ENGRAM_GIT_FRIENDLY ?? '').trim().toLowerCase();
+  return val === '1' || val === 'true' || val === 'yes';
+}
+
+async function runDiffCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
+  const { computeVaultDiff, formatVaultDiff } = await import('./cli/diff.js');
+  const vaultPath = resolveVaultPath(argv, env, cwd);
+  const asJson = argv.includes('--json');
+  let ref: string | undefined;
+  for (let i = 3; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--ref' && argv[i + 1]) {
+      ref = argv[++i]!;
+    } else if (arg.startsWith('--ref=')) {
+      ref = arg.slice('--ref='.length);
+    }
+  }
+  const report = computeVaultDiff({ vaultPath, ref });
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    process.stdout.write(formatVaultDiff(report));
+  }
+}
+
+async function runSearchCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
+  assertSupportedNodeVersion();
+  const { runCliSearch, formatCliSearch } = await import('./cli/companion.js');
+  const vaultPath = resolveVaultPath(argv, env, cwd);
+  const globalVaultPath = resolveGlobalVaultPath(argv, env, cwd);
+  const asJson = argv.includes('--json');
+
+  let limit = 8;
+  const queryParts: string[] = [];
+  for (let i = 3; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--vault' || arg === '--global-vault') {
+      i++;
+    } else if (arg === '--limit' && argv[i + 1]) {
+      limit = Number.parseInt(argv[++i]!, 10) || 8;
+    } else if (arg.startsWith('--limit=')) {
+      limit = Number.parseInt(arg.slice('--limit='.length), 10) || 8;
+    } else if (arg.startsWith('--')) {
+      continue;
+    } else {
+      queryParts.push(arg);
+    }
+  }
+
+  const query = queryParts.join(' ').trim();
+  if (!query) {
+    throw new Error('search requires a query argument: evo-engram search "<query>"');
+  }
+
+  const res = await runCliSearch({ vaultPath, globalVaultPath, query, limit });
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+  } else {
+    process.stdout.write(formatCliSearch(query, res));
+  }
+}
+
+async function runDoctorCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
+  assertSupportedNodeVersion();
+  const { runDoctor, formatDoctorReport } = await import('./cli/companion.js');
+  const vaultPath = resolveVaultPath(argv, env, cwd);
+  const fix = argv.includes('--fix');
+  const asJson = argv.includes('--json');
+
+  const report = runDoctor({ vaultPath, fix });
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    process.stdout.write(formatDoctorReport(report));
+  }
+}
+
+async function runSimReportCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
+  assertSupportedNodeVersion();
+  const { runSimReportCli } = await import('./cli/companion.js');
+  const vaultPath = resolveVaultPath(argv, env, cwd);
+  const write = argv.includes('--write');
+  const asJson = argv.includes('--json');
+
+  const res = await runSimReportCli({ vaultPath, write });
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+  } else {
+    process.stdout.write(`${res.markdown}\n`);
+    if (res.writtenPath) {
+      process.stdout.write(`\n[evo-engram] Wrote ${res.writtenPath}\n`);
+    }
+  }
+}
+
+async function runInitHooksCommand(argv: string[], _env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
+  const { initAgentHooks } = await import('./cli/hooks.js');
+  let targetArg = 'all';
+  let dir = cwd;
+  let explicitVault: string | undefined;
+
+  for (let i = 3; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--target' && argv[i + 1]) {
+      targetArg = argv[++i]!;
+    } else if (arg.startsWith('--target=')) {
+      targetArg = arg.slice('--target='.length);
+    } else if (arg === '--dir' && argv[i + 1]) {
+      dir = path.resolve(cwd, argv[++i]!);
+    } else if (arg.startsWith('--dir=')) {
+      dir = path.resolve(cwd, arg.slice('--dir='.length));
+    } else if (arg === '--vault' && argv[i + 1]) {
+      explicitVault = argv[++i]!;
+    } else if (arg.startsWith('--vault=')) {
+      explicitVault = arg.slice('--vault='.length);
+    }
+  }
+
+  const rawTargets =
+    targetArg === 'all'
+      ? ['claude', 'cursor', 'opencode']
+      : targetArg
+          .split(',')
+          .map((t) => t.trim().toLowerCase())
+          .filter(Boolean);
+
+  const validTargets: Array<'claude' | 'cursor' | 'opencode'> = [];
+  for (const t of rawTargets) {
+    if (t === 'claude' || t === 'cursor' || t === 'opencode') {
+      validTargets.push(t);
+    } else {
+      throw new Error(`Invalid --target "${t}": expected claude, cursor, opencode, or all`);
+    }
+  }
+
+  const { updatedFiles } = initAgentHooks({
+    dir,
+    targets: validTargets.length > 0 ? validTargets : ['claude', 'cursor', 'opencode'],
+    vaultPath: explicitVault,
+  });
+
+  process.stdout.write(
+    `[evo-engram] Installed auto-capture hooks:\n${updatedFiles.map((f) => `  - ${f}`).join('\n')}\n`,
+  );
+}
+
+async function runHookCaptureCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
+  assertSupportedNodeVersion();
+  const { processHookCapture } = await import('./cli/hooks.js');
+  const vaultPath = resolveVaultPath(argv, env, cwd);
+  let event: 'post-tool' | 'stop' = 'post-tool';
+  for (let i = 3; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--event' && argv[i + 1]) {
+      const val = argv[++i]!;
+      if (val === 'post-tool' || val === 'stop') event = val;
+    } else if (arg.startsWith('--event=')) {
+      const val = arg.slice('--event='.length);
+      if (val === 'post-tool' || val === 'stop') event = val;
+    }
+  }
+
+  // Read optional JSON payload from stdin without hanging if TTY
+  let rawStdin = '';
+  if (!process.stdin.isTTY) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+    }
+    rawStdin = Buffer.concat(chunks).toString('utf8').trim();
+  }
+
+  let payload: Record<string, unknown> = {};
+  if (rawStdin) {
+    try {
+      const parsed: unknown = JSON.parse(rawStdin);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        payload = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Gracefully ignore malformed stdin so host agent never breaks
+    }
+  }
+
+  const result = await processHookCapture({ vaultPath, event, payload });
+  if (result.systemMessage) {
+    process.stdout.write(`${JSON.stringify({ systemMessage: result.systemMessage })}\n`);
+  }
+}
+
+async function runSleepCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
+  assertSupportedNodeVersion();
+  const [
+    { VaultSync },
+    { StrategyService },
+    { ConflictService },
+    { MemoryService },
+    { SimService },
+    { ConsolidationService, formatConsolidationReport },
+  ] = await Promise.all([
+    import('./vault/sync.js'),
+    import('./memory/strategy-service.js'),
+    import('./memory/conflict-service.js'),
+    import('./memory/memory-service.js'),
+    import('./sim/sim-service.js'),
+    import('./memory/consolidation-service.js'),
+  ]);
+
+  const vaultPath = resolveVaultPath(argv, env, cwd);
+  const apply = argv.includes('--apply');
+  const asJson = argv.includes('--json');
+  let maxAgeDays = 90;
+  for (let i = 3; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--max-age-days' && argv[i + 1]) {
+      maxAgeDays = Number.parseInt(argv[++i]!, 10) || 90;
+    } else if (arg.startsWith('--max-age-days=')) {
+      maxAgeDays = Number.parseInt(arg.slice('--max-age-days='.length), 10) || 90;
+    }
+  }
+
+  const sync = new VaultSync(vaultPath);
+  try {
+    const strategies = new StrategyService(sync);
+    const conflicts = new ConflictService(sync);
+    const memories = new MemoryService(sync, strategies, conflicts);
+    const sim = new SimService(sync);
+    const consolidator = new ConsolidationService(sync, memories, strategies, sim);
+    const report = await consolidator.run({ apply, max_age_days: maxAgeDays });
+
+    if (asJson) {
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    } else {
+      process.stdout.write(formatConsolidationReport(report));
+    }
+  } finally {
+    sync.close();
+  }
+}
+
+async function runInspectCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
+  assertSupportedNodeVersion();
+  const { createInspectServer } = await import('./cli/inspect.js');
+  const vaultPath = resolveVaultPath(argv, env, cwd);
+  const globalVaultPath = resolveGlobalVaultPath(argv, env, cwd);
+
+  let port = 4789;
+  for (let i = 3; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--port' && argv[i + 1]) {
+      port = Number.parseInt(argv[++i]!, 10) || 4789;
+    } else if (arg.startsWith('--port=')) {
+      port = Number.parseInt(arg.slice('--port='.length), 10) || 4789;
+    }
+  }
+
+  const srv = createInspectServer({ vaultPath, globalVaultPath });
+  await new Promise<void>((resolve, reject) => {
+    srv.once('error', reject);
+    srv.listen(port, '127.0.0.1', () => resolve());
+  });
+  const addr = srv.address();
+  const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+  process.stdout.write(
+    `[evo-engram] Read-only Local Explorer running at http://127.0.0.1:${actualPort}/\n` +
+      `  Vault: ${vaultPath}${globalVaultPath ? ` (global: ${globalVaultPath})` : ''}\n` +
+      `  Press Ctrl+C to stop.\n`,
+  );
+
+  const stop = () => {
+    srv.close(() => process.exit(0));
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
+
 export async function main(): Promise<void> {
   const meta = handleCliMetaFlags(process.argv);
   if (meta.handled) {
     if (meta.output) process.stdout.write(meta.output);
+    return;
+  }
+
+  if (process.argv[2] === 'setup') {
+    await runSetupCommand(process.argv, process.env, process.cwd());
+    return;
+  }
+
+  if (process.argv[2] === 'init-hooks') {
+    await runInitHooksCommand(process.argv, process.env, process.cwd());
+    return;
+  }
+
+  if (process.argv[2] === 'hook-capture') {
+    await runHookCaptureCommand(process.argv, process.env, process.cwd());
+    return;
+  }
+
+  if (process.argv[2] === 'search') {
+    await runSearchCommand(process.argv, process.env, process.cwd());
+    return;
+  }
+
+  if (process.argv[2] === 'doctor') {
+    await runDoctorCommand(process.argv, process.env, process.cwd());
+    return;
+  }
+
+  if (process.argv[2] === 'sleep') {
+    await runSleepCommand(process.argv, process.env, process.cwd());
+    return;
+  }
+
+  if (process.argv[2] === 'inspect') {
+    await runInspectCommand(process.argv, process.env, process.cwd());
+    return;
+  }
+
+  if (process.argv[2] === 'sim-report') {
+    await runSimReportCommand(process.argv, process.env, process.cwd());
+    return;
+  }
+
+  if (process.argv[2] === 'diff') {
+    await runDiffCommand(process.argv, process.env, process.cwd());
     return;
   }
 
@@ -289,8 +758,16 @@ export async function main(): Promise<void> {
 
   const log = createLogger('cli');
   const vaultPath = resolveVaultPath();
+  const globalVaultPath = resolveGlobalVaultPath();
   const mode = resolveServerMode();
-  const { server, close } = createEvoEngramServer(vaultPath, { mode });
+  const gitFriendly = resolveGitFriendly();
+  const semantic = resolveSemanticSpec();
+  const { server, close } = createEvoEngramServer(vaultPath, {
+    mode,
+    gitFriendly,
+    globalVaultPath,
+    semantic,
+  });
   const transport = new StdioServerTransport();
 
   const shutdown = async () => {

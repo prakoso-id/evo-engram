@@ -1,6 +1,6 @@
 {
   "name": "evo-engram",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Local-first universal MCP memory server combining plain Markdown vaults, cognitive memory scoring, and Self-Improvement Memory (SIM / CRSI)",
   "type": "module",
   "license": "MIT",
@@ -44,6 +44,7 @@
     "build": "tsc && node -e \"require('node:fs').chmodSync('dist/index.js', 0o755)\"",
     "test": "vitest run",
     "test:watch": "vitest",
+    "benchmark": "node benchmarks/run-benchmark.mjs",
     "start": "node dist/index.js",
     "prepublishOnly": "npm run build && npm test"
   },

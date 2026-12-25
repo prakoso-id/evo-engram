@@ -34,10 +34,23 @@ Most AI memory systems force a bad trade-off:
 
 **Prerequisite:** Node.js **v24+** recommended (also compatible with **v22.15+**; uses built-in `node:sqlite` with FTS5 — no C++ native build step. On Node 22.x, pass `--no-warnings` to `node` if your MCP client surfaces `stderr` experimental banners).
 
-### Server Modes (`--mode full | general`)
+### Instant Auto-Setup (`npx evo-engram setup`)
+
+Skip manual JSON editing — auto-detect installed clients (Claude Code, Claude Desktop, Cursor, OpenCode, Antigravity), safely back up existing configs (`.bak`), and optionally install agent rules + auto-capture hooks in one step:
+
+```bash
+npx -y evo-engram setup --with-rules --with-hooks
+# Or configure specific clients with two-layer global + per-repo memory:
+npx -y evo-engram setup --client claude-code,cursor,opencode --vault ./.engram --global-vault ~/.evo-engram --with-rules
+```
+
+### Server Modes & Optional Flags
 
 - **`--mode full` (default):** Exposes all **14 tools, 3 resources, 2 prompts** (Cognitive Memory + SIM/CRSI) — ideal for coding agents, debugging, prompt engineering, and iterative benchmarks.
 - **`--mode general`:** Exposes only the **6 general cognitive memory tools** (`memory_store`, `memory_query`, `memory_feedback`, `strategy_record`, `conflict_manage`, `vault_status`) + `engram://vault/summary` — clean and focused for Claude Desktop, research, writing, and product workflows.
+- **`--global-vault <path>` (`$EVO_ENGRAM_GLOBAL_VAULT`):** Enables **Two-Layer Memory** — merges personal preferences from `~/.evo-engram` with project-specific notes & SIM lab notebooks in `./.engram`.
+- **`--git-friendly` (`EVO_ENGRAM_GIT_FRIENDLY=1`):** Keeps tracked Markdown files clean for team Git repos by storing volatile counters (`usage_count`, `helpful_count`, `last_accessed`) in disposable `.index/cache.sqlite` while keeping canonical deterministic frontmatter in `.md` files.
+- **`--semantic <off|local-hash|ollama:model|openai:url|model>` (`$EVO_ENGRAM_SEMANTIC`):** **Opt-in local hybrid search** (default `off` = 0 VRAM / 0 downloads). Combines SQLite FTS5 BM25 + cached local embeddings via **Reciprocal Rank Fusion (RRF)** with automatic fallback to pure FTS5 when offline.
 
 Mode priority: `--mode <full|general>` > `EVO_ENGRAM_MODE` env var > `full`.
 
@@ -281,34 +294,62 @@ Human notes placed outside `<!-- evo-engram:auto-start -->` / `<!-- evo-engram:a
 
 ---
 
-## Verified Benchmarks
+## CLI Companion Commands
 
-### 1. Local Scale & Latency Micro-Benchmark (`200` memories + `50` SIM problems = `251` Markdown files)
-
-| Operation | p50 | p95 | Notes |
-|---|---:|---:|---|
-| `memory_store` (write filter + dedup + atomic `.md` + SQLite sync) | **1.71 ms** | 2.47 ms | Max 8.20 ms |
-| `memory_query` (pure read + FTS5 BM25 + 5-signal rerank + compression) | **1.58 ms** | 1.84 ms | Zero `.md` files modified |
-| `sim_record_prediction` (cross-process lock + FTS5/Jaccard near-dup) | **2.74 ms** | 3.37 ms | Safe for parallel agents |
-| `sim_get_context` (50 SIM problems: full vs `max_tokens: 1500`) | **1.37 ms** | **1.48 ms** | `4,474 → 1,500` tokens (**66% savings**) |
-| Cold SQLite FTS5 rebuild from 251 Markdown files | **41.12 ms** | — | 0 sync warnings |
-
-### 2. Real 3-Agent Cross-Harness CRSI Handoff (Zero Shared Chat History)
-
-Verified end-to-end across **3 distinct coding agents** sharing a single `evo-engram` vault to fix a 3-bug Node.js codebase (`0/3 → 1/3 → 2/3 → 3/3`):
-
-| Stage | Agent & Model | Inherited via `evo-engram` | Test Pass Rate | Precision | MCP Errors |
-|---|---|---|---:|---:|---:|
-| **Stage 1** | **OpenCode `v2.3.2`** + Local `Qwen4-35B-A3B` | Fresh vault (`memory_store`, `strategy_record`, `sim_init_run`) | **1/3 (33%)** | 50% | **0** |
-| **Stage 2** | **Claude Code `v2.1.358`** + Local `Qwen4-35B-A3B` | `memory_query` + `sim_carry_over` from Stage 1 | **2/3 (67%)** | 100% | **0** |
-| **Stage 3** | **Antigravity CLI `v1.6.4`** | `memory_query` + `sim_carry_over` from Stage 2 + `sim_report` | **3/3 (100%)** | 100% | **0** |
+| Command | Purpose |
+|---|---|
+| `evo-engram setup [--client ...] [--with-rules] [--with-hooks] [--dry-run]` | Auto-detect AI clients and inject safe MCP configs with `.bak` backups. |
+| `evo-engram search "<query>" [--vault ...] [--global-vault ...] [--json]` | Run the full 5-signal cognitive reranker directly from your terminal. |
+| `evo-engram doctor [--vault ...] [--fix] [--json]` | Verify Node `>=22.15`, SQLite FTS5, `.gitignore`, stale locks, YAML health, dangling links, conflicts & thrashing. |
+| `evo-engram sleep [--vault ...] [--apply] [--max-age-days 90] [--json]` | **Sleep Cycle consolidation:** archive stale low-value notes, discover unlinked concept neighbors, and auto-promote winning SIM fixes to durable Strategies. |
+| `evo-engram inspect [--vault ...] [--global-vault ...] [--port 4789]` | Read-only localhost (`127.0.0.1`) visual explorer with SVG Knowledge Graph, SIM Evolution timeline, and live search. |
+| `evo-engram diff [--vault ...] [--ref HEAD] [--json]` | Summarize added/modified/deleted memories, strategies, conflicts, and SIM updates for Git PR reviews. |
+| `evo-engram sim-report [--vault ...] [--write] [--json]` | Print SIM runs, thrashing alerts, and Cross-Model Scorecard (optionally writing `EVOLUTION.md`). |
+| `evo-engram init-rules [--target agents\|claude\|cursor\|all]` | Inject idempotent memory & SIM discipline rules into `AGENTS.md`, `CLAUDE.md`, or `.cursorrules`. |
+| `evo-engram init-hooks [--target claude\|cursor\|opencode\|all]` | Install auto-capture test-runner hooks (`PostToolUse` / `Stop`) so agents never forget to close SIM loops. |
+| `evo-engram status [--vault ...] [--json]` | Inspect vault counts, pending SIM attempts, thrashing alerts, and sync warnings. |
 
 ---
 
-## Trade-offs & Roadmap
+## Verified Benchmarks (`npm run benchmark`)
 
-- **Zero-VRAM Semantic Recall vs. Vector Embeddings:** To stay zero-Docker, zero-API-key, and sub-3ms fast, `evo-engram` bridges lexical gaps using three zero-embedding techniques: SQLite FTS5 `porter unicode61` stemming, Host-LLM conceptual `aliases` at write time (e.g., storing `"OAuth PKCE"` with `aliases: ["login", "auth", "session"]`), and **1-hop `related_ids` concept graph expansion**. For users with tens of thousands of unstructured non-technical notes, optional pluggable local embeddings (Ollama / ONNX) remain on the v2 roadmap without changing the Markdown vault format.
-- **Zero-Config Multi-Agent Discipline:** Because MCP tools are passive, run `evo-engram init-rules --target all` once per project (or add the Claude Code `SessionStart` hook above) so local and cloud models consistently query memory and follow the SIM prediction-outcome loop.
+Reproducible zero-API-key benchmark suite in [`benchmarks/`](./benchmarks/README.md) (full report in [`benchmarks/RESULTS.md`](./benchmarks/RESULTS.md)):
+
+### 1. Retrieval Quality & Cross-Vocabulary Recall (24 Queries, 24 Layered Memories)
+
+| Engine | Precision@1 | Recall@3 | Recall@5 | MRR | p50 Latency |
+|---|---:|---:|---:|---:|---:|
+| Naive Substring (Content Only) | 79.2% | 83.3% | 83.3% | 0.806 | 0.01 ms |
+| **evo-engram Default** (FTS5 Porter + Aliases + 1-Hop Graph + Layered) | **100%** | **97.9%** | **100%** | **1.000** | **0.61 ms** |
+| **evo-engram Hybrid** (FTS5 + `local-hash` RRF, 0 VRAM) | **100%** | **97.9%** | **100%** | **1.000** | **1.05 ms** |
+
+### 2. Large-Vault Scale & Sleep Cycle Performance (Plain Markdown + SQLite FTS5)
+
+| Vault Size | Cold Index Build | Warm Sync p50 | Query p50 / p95 | Sleep Scan | SQLite Cache |
+|---:|---:|---:|---:|---:|---:|
+| 100 memories | 22.6 ms | 0.011 ms | 0.90 / 1.11 ms | 11.6 ms | 272 KB |
+| 1,000 memories | 218.5 ms | 0.009 ms | 1.64 / 1.83 ms | 9.5 ms | 1,008 KB |
+| 3,000 memories | 924.4 ms | 0.009 ms | 3.31 / 3.54 ms | 28.2 ms | 2,636 KB |
+
+### 3. Cross-Model CRSI Handoff (12 Real Debugging Scenarios, Claude → Local Qwen → Gemini)
+
+| Mode | Solve Rate (<=4 rounds) | Repeat Failures | Repeat-Failure Rate | Avg Rounds | Total Tokens | Strategies Promoted |
+|---|---:|---:|---:|---:|---:|---:|
+| No-Memory Baseline | 66.7% | 16 | 33.3% | 4.0 | 73,000 | 0 |
+| Problem-Only Ablation | 100% | 6 | 14.3% | 3.5 | 69,277 | 0 |
+| **Full evo-engram SIM + Sleep** | **100%** (+33.3 pp) | **0** | **0.0%** (-33.3 pp) | **3.0** | **61,282 (-16.1%)** | **12** |
+
+### 4. Live MCP Stdio E2E & Real 3-Agent Cross-Harness Handoff
+
+- **Live MCP Stdio (`dist/index.js`, Layered + Git-Friendly):** `102 ms` cold handshake, `1.55 ms` p50 `memory_store`, `1.09 ms` p50 `memory_query`, `15.0 ms` full SIM carry-over + Sleep consolidation.
+- **Real 3-Agent Cross-Harness Handoff (Zero Shared Chat History):** Verified end-to-end across **OpenCode `v2.3.2` + Local Qwen4-35B-A3B** → **Claude Code `v2.1.358` + Local Qwen4-35B-A3B** → **Antigravity CLI `v1.6.4`** (`0/3 → 1/3 → 2/3 → 3/3`, `0` MCP errors).
+
+---
+
+## Trade-offs
+
+- **Default Zero-VRAM vs. Opt-In Local Semantic Search:** Out of the box, `evo-engram` needs 0 downloads and 0 VRAM using FTS5 `porter unicode61` stemming + Host-LLM `aliases` + 1-hop `related_ids` graph expansion. When you need pure vector similarity on unstructured notes without cloud APIs, pass `--semantic ollama:nomic-embed-text`, `--semantic openai:<local-url>|<model>`, or `--semantic local-hash` to enable RRF hybrid ranking with automatic offline fallback.
+- **Zero-Config Multi-Agent Discipline:** Run `npx -y evo-engram setup --with-rules --with-hooks` once per project so coding agents consistently query memory and auto-capture test-runner outcomes into SIM.
 
 ---
 

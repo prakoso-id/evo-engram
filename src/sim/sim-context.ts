@@ -112,7 +112,7 @@ function renderProblemBlock(
   if (!includeRejected && rejected.length > 0) {
     const briefDirs = rejected
       .slice(-2)
-      .map((r) => `R${r.round}: "${r.what.replace(/\s+/g, ' ').trim().slice(0, 48)}"`)
+      .map((r) => `R${r.round}: "${r.what.replace(/\s+/g, ' ').trim().slice(0, 120)}"`)
       .join('; ');
     lines.push(`  - _Note: ${rejected.length} rejected direction(s) already tried (${briefDirs})._`);
   }

@@ -30,6 +30,11 @@ import {
   passesImportanceFilter,
   textSimilarity,
 } from './scoring.js';
+import {
+  computeRrfScores,
+  searchMemoriesSemantic,
+  type EmbeddingProvider,
+} from './semantic.js';
 import { StrategyService } from './strategy-service.js';
 
 export interface MemoryStoreInput {
@@ -91,12 +96,24 @@ export interface MemoryQueryResult {
   total_tokens: number;
 }
 
+export interface MemoryServiceOptions {
+  gitFriendly?: boolean;
+  semanticProvider?: EmbeddingProvider | null;
+}
+
 export class MemoryService {
+  private readonly gitFriendly: boolean;
+  private readonly semanticProvider: EmbeddingProvider | null;
+
   constructor(
     private readonly sync: VaultSync,
     private readonly strategies: StrategyService,
     private readonly conflicts: ConflictService,
-  ) {}
+    options?: MemoryServiceOptions,
+  ) {
+    this.gitFriendly = options?.gitFriendly ?? false;
+    this.semanticProvider = options?.semanticProvider ?? null;
+  }
 
   async store(input: MemoryStoreInput): Promise<MemoryStoreResult> {
     return withVaultLock(this.sync.vaultPath, () => {
@@ -231,24 +248,44 @@ export class MemoryService {
           textSimilarity(content, candidate.content) >= NOVELTY_THRESHOLD &&
           !hasCriticalTokenConflict(content, candidate.content)
         ) {
-          const raw = fs.readFileSync(candidate.file_path, 'utf8');
-          const parsed = parseMarkdownDoc<Record<string, unknown>>(raw);
           const mergedTags = Array.from(new Set([...candidate.tags, ...tags]));
           const mergedAliases = Array.from(new Set([...(candidate.aliases ?? []), ...aliases]));
           const mergedRelated = Array.from(
             new Set([...(candidate.related_ids ?? []), ...relatedIds].filter((rid) => rid !== candidate.id)),
           );
-          const updatedFm: Record<string, unknown> = {
-            ...parsed.frontmatter,
-            usage_count: candidate.usage_count + 1,
-            last_accessed: now,
-            tags: mergedTags,
-          };
-          if (mergedAliases.length > 0) updatedFm.aliases = mergedAliases;
-          if (mergedRelated.length > 0) updatedFm.related_ids = mergedRelated;
+          const metadataChanged =
+            mergedTags.length !== candidate.tags.length ||
+            mergedAliases.length !== (candidate.aliases ?? []).length ||
+            mergedRelated.length !== (candidate.related_ids ?? []).length;
 
-          atomicWriteFile(candidate.file_path, serializeMarkdownDoc(updatedFm, parsed.body));
-          this.sync.ensureSynced();
+          if (this.gitFriendly && !metadataChanged) {
+            this.sync.db.bumpMemoryRuntimeStats({
+              memoryId: candidate.id,
+              usageDelta: 1,
+              lastAccessed: now,
+            });
+          } else {
+            const raw = fs.readFileSync(candidate.file_path, 'utf8');
+            const parsed = parseMarkdownDoc<Record<string, unknown>>(raw);
+            const updatedFm: Record<string, unknown> = {
+              ...parsed.frontmatter,
+              usage_count: this.gitFriendly ? candidate.usage_count : candidate.usage_count + 1,
+              last_accessed: this.gitFriendly ? candidate.last_accessed : now,
+              tags: mergedTags,
+            };
+            if (mergedAliases.length > 0) updatedFm.aliases = mergedAliases;
+            if (mergedRelated.length > 0) updatedFm.related_ids = mergedRelated;
+
+            atomicWriteFile(candidate.file_path, serializeMarkdownDoc(updatedFm, parsed.body));
+            if (this.gitFriendly) {
+              this.sync.db.bumpMemoryRuntimeStats({
+                memoryId: candidate.id,
+                usageDelta: 1,
+                lastAccessed: now,
+              });
+            }
+            this.sync.ensureSynced();
+          }
           return { stored: false, reason: 'duplicate', existing_id: candidate.id };
         }
       }
@@ -327,20 +364,50 @@ export class MemoryService {
       directRelById.set(m.id, Math.min(1, bm25Norm > 0 ? 0.7 * bm25Norm + 0.3 * sim : sim));
     }
 
+    // Optional local semantic search (opt-in, default OFF) fused via RRF
+    const semanticCosById = new Map<string, number>();
+    let rrfById = new Map<string, number>();
+    let semanticHits: Array<{ record: MemoryRecord; cosine: number }> = [];
+    if (this.semanticProvider) {
+      const allActive = this.sync.db.getAllMemories({ includeArchived });
+      semanticHits = await searchMemoriesSemantic(
+        this.sync.db,
+        this.semanticProvider,
+        input.query,
+        allActive,
+        Math.max(limit * 4, 30),
+      );
+      for (const sh of semanticHits) {
+        semanticCosById.set(sh.record.id, sh.cosine);
+      }
+      if (semanticHits.length > 0) {
+        rrfById = computeRrfScores(
+          ftsHits.map((h) => h.record.id),
+          semanticHits.map((h) => h.record.id),
+        );
+      }
+    }
+
     // 1-hop concept graph expansion via related_ids (forward + reverse links)
     const graphRelById = new Map<string, number>();
     const poolById = new Map<string, MemoryRecord>();
-    if (ftsHits.length > 0) {
+    const seedIds: string[] = [];
+    if (ftsHits.length > 0 || semanticHits.length > 0) {
       for (const hit of ftsHits) {
         poolById.set(hit.record.id, hit.record);
+        seedIds.push(hit.record.id);
       }
-      const neighbors = this.sync.db.getOneHopRelatedMemories(
-        ftsHits.map((h) => h.record.id),
-        { includeArchived },
-      );
+      for (const sh of semanticHits) {
+        if (!poolById.has(sh.record.id)) {
+          poolById.set(sh.record.id, sh.record);
+          seedIds.push(sh.record.id);
+        }
+      }
+      const neighbors = this.sync.db.getOneHopRelatedMemories(seedIds, { includeArchived });
       for (const { record: neighbor, viaId } of neighbors) {
         if (poolById.has(neighbor.id)) continue;
-        const parentRel = directRelById.get(viaId) ?? 0.5;
+        const parentRel =
+          directRelById.get(viaId) ?? semanticCosById.get(viaId) ?? 0.5;
         const damped = Number((0.55 * parentRel).toFixed(6));
         const prev = graphRelById.get(neighbor.id) ?? 0;
         if (damped > prev) {
@@ -364,22 +431,41 @@ export class MemoryService {
     });
 
     const conflictCounts = this.conflicts.getActiveConflictCounts(roleFiltered.map((m) => m.id));
+    const runtimeStats = this.sync.db.getAllMemoryRuntimeStats();
     const nowMs = Date.now();
 
     const scored = roleFiltered.map((m) => {
+      const rt = runtimeStats.get(m.id);
+      const effectiveUsage = m.usage_count + (rt?.usage_delta ?? 0);
+      const effectiveHelpful = m.helpful_count + (rt?.helpful_delta ?? 0);
+      const effectiveUnhelpful = m.unhelpful_count + (rt?.unhelpful_delta ?? 0);
+      const effectiveLastAccessed =
+        rt?.last_accessed && rt.last_accessed > m.last_accessed ? rt.last_accessed : m.last_accessed;
+
       const directRel = directRelById.get(m.id);
+      const semCos = semanticCosById.get(m.id);
+      const rrfScore = rrfById.get(m.id);
       const graphRel = graphRelById.get(m.id) ?? 0;
       const fallbackSim =
-        directRel === undefined
+        directRel === undefined && semCos === undefined
           ? textSimilarity(
               input.query,
               `${m.content} ${m.tags.join(' ')} ${(m.aliases ?? []).join(' ')}`,
             )
           : 0;
-      const textRelevance = Math.min(1, directRel !== undefined ? directRel : Math.max(graphRel, fallbackSim));
+      let textRelevance: number;
+      if (rrfScore !== undefined) {
+        const directOrSem = Math.max(directRel ?? 0, semCos ?? 0);
+        textRelevance = Math.min(1, 0.55 * rrfScore + 0.45 * directOrSem);
+      } else {
+        textRelevance = Math.min(
+          1,
+          directRel !== undefined ? directRel : Math.max(graphRel, fallbackSim),
+        );
+      }
 
       const confidence = computeConfidence({
-        usageCount: m.usage_count,
+        usageCount: effectiveUsage,
         activeConflictCount: conflictCounts.get(m.id) ?? 0,
         source: m.source,
         createdAt: m.created_at,
@@ -388,13 +474,13 @@ export class MemoryService {
 
       const score = computeCompositeScore({
         textRelevance,
-        lastAccessed: m.last_accessed,
+        lastAccessed: effectiveLastAccessed,
         importance: m.importance,
         tags: m.tags,
         taskType,
-        usageCount: m.usage_count,
-        helpfulCount: m.helpful_count,
-        unhelpfulCount: m.unhelpful_count,
+        usageCount: effectiveUsage,
+        helpfulCount: effectiveHelpful,
+        unhelpfulCount: effectiveUnhelpful,
         confidence,
         memoryRole: m.role,
         requestedRole: input.agent_role,
@@ -505,6 +591,18 @@ export class MemoryService {
           continue;
         }
 
+        if (this.gitFriendly) {
+          this.sync.db.bumpMemoryRuntimeStats({
+            memoryId: existing.id,
+            usageDelta: 1,
+            helpfulDelta: item.helpful ? 1 : 0,
+            unhelpfulDelta: item.helpful ? 0 : 1,
+            lastAccessed: now,
+          });
+          updated.push(existing.id);
+          continue;
+        }
+
         const raw = fs.readFileSync(existing.file_path, 'utf8');
         const parsed = parseMarkdownDoc<Record<string, unknown>>(raw);
         const helpfulCount = existing.helpful_count + (item.helpful ? 1 : 0);
@@ -527,7 +625,7 @@ export class MemoryService {
         updated.push(existing.id);
       }
 
-      if (updated.length > 0) {
+      if (updated.length > 0 && !this.gitFriendly) {
         this.sync.ensureSynced();
       }
       return { updated, missing };

@@ -42,6 +42,76 @@ export function parseMarkdownDoc<T = Record<string, unknown>>(raw: string): {
   return { frontmatter: parsed as T, body };
 }
 
+const PREFERRED_KEY_ORDER = [
+  'id',
+  'kind',
+  'run_id',
+  'name',
+  'category',
+  'domain',
+  'benchmark',
+  'policy_model',
+  'topic',
+  'status',
+  'importance',
+  'effectiveness',
+  'usage_count',
+  'helpful_count',
+  'unhelpful_count',
+  'source',
+  'role',
+  'tags',
+  'aliases',
+  'related_ids',
+  'archived',
+  'opened_round',
+  'merged_into',
+  'next_id',
+  'carried_from',
+  'resolution',
+  'created_at',
+  'updated_at',
+  'last_accessed',
+  'last_validated',
+  'perspectives',
+  'attempts',
+];
+
+const PREFERRED_KEY_RANK = new Map(PREFERRED_KEY_ORDER.map((k, idx) => [k, idx]));
+
+/**
+ * Return a deterministically key-ordered copy of frontmatter so Git diffs
+ * between teammates remain minimal and merge-friendly.
+ */
+export function canonicalizeFrontmatter(
+  frontmatter: Record<string, unknown>,
+): Record<string, unknown> {
+  const keys = Object.keys(frontmatter).sort((a, b) => {
+    const ra = PREFERRED_KEY_RANK.get(a);
+    const rb = PREFERRED_KEY_RANK.get(b);
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    return a.localeCompare(b);
+  });
+
+  const out: Record<string, unknown> = {};
+  for (const k of keys) {
+    const val = frontmatter[k];
+    if (val === undefined) continue;
+    if (
+      (k === 'tags' || k === 'aliases' || k === 'related_ids') &&
+      Array.isArray(val) &&
+      val.every((x) => typeof x === 'string')
+    ) {
+      out[k] = Array.from(new Set(val as string[])).sort((a, b) => a.localeCompare(b));
+    } else {
+      out[k] = val;
+    }
+  }
+  return out;
+}
+
 /**
  * Serialize YAML frontmatter + Markdown body deterministically.
  */
@@ -49,7 +119,8 @@ export function serializeMarkdownDoc(
   frontmatter: Record<string, unknown>,
   body: string,
 ): string {
-  const yamlStr = YAML.stringify(frontmatter, {
+  const ordered = canonicalizeFrontmatter(frontmatter);
+  const yamlStr = YAML.stringify(ordered, {
     lineWidth: 0,
     nullStr: 'null',
   }).trimEnd();

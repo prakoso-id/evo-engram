@@ -1,0 +1,129 @@
+{
+  "timestamp": "2026-12-25T12:20:18.074Z",
+  "environment": {
+    "node": "v24.16.0",
+    "platform": "linux",
+    "arch": "x64",
+    "cpus": 28
+  },
+  "suite1_retrieval": [
+    {
+      "engine": "Naive Substring (Content Only)",
+      "queries": 24,
+      "precision_at_1": 79.2,
+      "recall_at_3": 83.3,
+      "recall_at_5": 83.3,
+      "mrr": 0.806,
+      "p50_ms": 0.01,
+      "p95_ms": 0.12
+    },
+    {
+      "engine": "evo-engram Default (FTS5 Porter + Aliases + 1-Hop Graph + Layered)",
+      "queries": 24,
+      "precision_at_1": 100,
+      "recall_at_3": 97.9,
+      "recall_at_5": 100,
+      "mrr": 1,
+      "p50_ms": 0.61,
+      "p95_ms": 1.01
+    },
+    {
+      "engine": "evo-engram Hybrid (FTS5 + local-hash RRF, 0 VRAM)",
+      "queries": 24,
+      "precision_at_1": 100,
+      "recall_at_3": 97.9,
+      "recall_at_5": 100,
+      "mrr": 1,
+      "p50_ms": 1.05,
+      "p95_ms": 1.33
+    }
+  ],
+  "suite2_scale": [
+    {
+      "memories": 100,
+      "cold_index_ms": 22.6,
+      "warm_sync_p50_ms": 0.011,
+      "query_p50_ms": 0.9,
+      "query_p95_ms": 1.11,
+      "sleep_scan_ms": 11.6,
+      "archive_candidates_found": 10,
+      "sqlite_cache_kb": 272
+    },
+    {
+      "memories": 1000,
+      "cold_index_ms": 218.5,
+      "warm_sync_p50_ms": 0.009,
+      "query_p50_ms": 1.64,
+      "query_p95_ms": 1.83,
+      "sleep_scan_ms": 9.5,
+      "archive_candidates_found": 100,
+      "sqlite_cache_kb": 1008
+    },
+    {
+      "memories": 3000,
+      "cold_index_ms": 924.4,
+      "warm_sync_p50_ms": 0.009,
+      "query_p50_ms": 3.31,
+      "query_p95_ms": 3.54,
+      "sleep_scan_ms": 28.2,
+      "archive_candidates_found": 300,
+      "sqlite_cache_kb": 2636
+    }
+  ],
+  "suite3_crsi": {
+    "rows": [
+      {
+        "mode": "baseline",
+        "scenarios": 12,
+        "solve_rate_pct": 66.7,
+        "total_attempts": 48,
+        "repeat_failures": 16,
+        "repeat_failure_rate_pct": 33.3,
+        "avg_rounds_to_fix": 4,
+        "total_tokens": 73000,
+        "thrashing_alerts_triggered": 0,
+        "strategies_auto_promoted": 0
+      },
+      {
+        "mode": "problem_only",
+        "scenarios": 12,
+        "solve_rate_pct": 100,
+        "total_attempts": 42,
+        "repeat_failures": 6,
+        "repeat_failure_rate_pct": 14.3,
+        "avg_rounds_to_fix": 3.5,
+        "total_tokens": 69277,
+        "thrashing_alerts_triggered": 0,
+        "strategies_auto_promoted": 0
+      },
+      {
+        "mode": "full_sim",
+        "scenarios": 12,
+        "solve_rate_pct": 100,
+        "total_attempts": 36,
+        "repeat_failures": 0,
+        "repeat_failure_rate_pct": 0,
+        "avg_rounds_to_fix": 3,
+        "total_tokens": 61282,
+        "thrashing_alerts_triggered": 0,
+        "strategies_auto_promoted": 12
+      }
+    ],
+    "highlights": {
+      "token_savings_vs_baseline_pct": 16.1,
+      "repeat_failure_reduction_pp": 33.3,
+      "solve_rate_gain_pp": 33.3
+    }
+  },
+  "suite4_mcp_stdio": {
+    "tools_registered": 14,
+    "cold_stdio_connect_ms": 102,
+    "memory_store_p50_ms": 1.55,
+    "memory_store_p95_ms": 2.12,
+    "memory_query_p50_ms": 1.09,
+    "memory_query_p95_ms": 1.76,
+    "full_sim_handoff_and_sleep_ms": 15,
+    "sim_context_tokens": 297,
+    "sleep_promoted_strategies": 1
+  }
+}

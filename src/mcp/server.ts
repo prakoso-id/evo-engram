@@ -12,9 +12,12 @@ import {
   safeIdSchema,
 } from '../types.js';
 import { VaultSync } from '../vault/sync.js';
+import { LayeredVaultHub } from '../vault/layered.js';
 import { StrategyService } from '../memory/strategy-service.js';
 import { ConflictService } from '../memory/conflict-service.js';
 import { MemoryService } from '../memory/memory-service.js';
+import { ConsolidationService } from '../memory/consolidation-service.js';
+import { createSemanticProvider } from '../memory/semantic.js';
 import { SimService } from '../sim/sim-service.js';
 import { buildSimContext } from '../sim/sim-context.js';
 import { buildProposerPrompt, buildSelectorPrompt } from '../sim/guidance.js';
@@ -41,24 +44,38 @@ function errorResult(err: unknown) {
 
 export function createEvoEngramServer(
   vaultPath: string,
-  options?: { mode?: ServerMode },
+  options?: {
+    mode?: ServerMode;
+    gitFriendly?: boolean;
+    globalVaultPath?: string;
+    semantic?: string;
+  },
 ): {
   server: McpServer;
   close: () => void;
 } {
   const mode: ServerMode = options?.mode ?? 'full';
-  const sync = new VaultSync(vaultPath);
-  sync.ensureLayout();
-  sync.ensureSynced();
-
-  const strategies = new StrategyService(sync);
-  const conflicts = new ConflictService(sync);
-  const memories = new MemoryService(sync, strategies, conflicts);
+  const semanticProvider = createSemanticProvider(options?.semantic);
+  const hub = new LayeredVaultHub(vaultPath, {
+    globalVaultPath: options?.globalVaultPath,
+    memoryOptions: {
+      gitFriendly: options?.gitFriendly,
+      semanticProvider,
+    },
+  });
+  const sync: VaultSync = hub.projectSync;
+  const conflicts: ConflictService = hub.projectConflicts;
   const sim = new SimService(sync);
+  const consolidator = new ConsolidationService(
+    sync,
+    hub.projectMemories,
+    hub.projectStrategies,
+    sim,
+  );
 
   const server = new McpServer({
     name: 'evo-engram',
-    version: '1.0.2',
+    version: '1.1.0',
   });
 
   // =========================================================================
@@ -86,10 +103,14 @@ export function createEvoEngramServer(
         .optional(),
       archive_id: safeIdSchema('Existing memory ID to archive or unarchive').optional(),
       archived: z.boolean().optional(),
+      scope: z
+        .enum(['project', 'global'])
+        .describe('Target vault layer when --global-vault is configured (default: project)')
+        .optional(),
     },
     async (args) => {
       try {
-        return jsonResult(await memories.store(args));
+        return jsonResult(await hub.storeMemory(args));
       } catch (err) {
         return errorResult(err);
       }
@@ -109,10 +130,14 @@ export function createEvoEngramServer(
       include_conflicts: z.boolean().optional(),
       max_tokens: z.number().int().min(64).max(32000).optional(),
       limit: z.number().int().min(1).max(50).optional(),
+      scope: z
+        .enum(['all', 'project', 'global'])
+        .describe('Vault scope to search when --global-vault is configured (default: all)')
+        .optional(),
     },
     async (args) => {
       try {
-        return jsonResult(await memories.query(args));
+        return jsonResult(await hub.query(args));
       } catch (err) {
         return errorResult(err);
       }
@@ -134,7 +159,7 @@ export function createEvoEngramServer(
     },
     async (args) => {
       try {
-        return jsonResult(await memories.recordFeedback(args.items));
+        return jsonResult(await hub.recordFeedback(args.items));
       } catch (err) {
         return errorResult(err);
       }
@@ -150,10 +175,11 @@ export function createEvoEngramServer(
       evidence: z.string().optional(),
       domain: StrategyDomainSchema.optional(),
       effective: z.boolean().optional(),
+      scope: z.enum(['project', 'global']).optional(),
     },
     async (args) => {
       try {
-        return jsonResult(await strategies.record(args));
+        return jsonResult(await hub.recordStrategy(args));
       } catch (err) {
         return errorResult(err);
       }
@@ -186,13 +212,23 @@ export function createEvoEngramServer(
 
   server.tool(
     'vault_status',
-    'Inspect vault path, entity counts, pending SIM attempts, thrashing alerts, and YAML sync warnings. Pass rebuild_index: true to force a clean SQLite rebuild from Markdown.',
+    'Inspect vault path, entity counts, pending SIM attempts, thrashing alerts, and YAML sync warnings. Pass rebuild_index: true to force a clean SQLite rebuild, or consolidate: true (with consolidate_apply: true) to run a Sleep Cycle consolidation.',
     {
       rebuild_index: z.boolean().optional(),
+      consolidate: z.boolean().optional(),
+      consolidate_apply: z.boolean().optional(),
+      max_age_days: z.number().int().min(1).max(3650).optional(),
     },
     async (args) => {
       try {
         const warnings = args.rebuild_index ? sync.rebuildIndex() : sync.ensureSyncedRead();
+        const globalStatus = hub.getGlobalStatus(args.rebuild_index);
+        const consolidation = args.consolidate
+          ? await consolidator.run({
+              apply: args.consolidate_apply ?? false,
+              max_age_days: args.max_age_days,
+            })
+          : undefined;
         return jsonResult({
           mode,
           vault_path: sync.vaultPath,
@@ -200,6 +236,8 @@ export function createEvoEngramServer(
           pending_attempts: sim.getPendingAttemptsCount(),
           thrashing_problems: sim.getThrashingProblems(),
           warnings,
+          ...(globalStatus ? { global_vault: globalStatus } : {}),
+          ...(consolidation ? { consolidation } : {}),
         });
       } catch (err) {
         return errorResult(err);
@@ -235,7 +273,7 @@ export function createEvoEngramServer(
   if (mode === 'general') {
     return {
       server,
-      close: () => sync.close(),
+      close: () => hub.close(),
     };
   }
 
@@ -529,6 +567,6 @@ export function createEvoEngramServer(
 
   return {
     server,
-    close: () => sync.close(),
+    close: () => hub.close(),
   };
 }
