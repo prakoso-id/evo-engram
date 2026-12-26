@@ -34,14 +34,19 @@ Most AI memory systems force a bad trade-off:
 
 **Prerequisite:** Node.js **v24+** recommended (also compatible with **v22.15+**; uses built-in `node:sqlite` with FTS5 — no C++ native build step. On Node 22.x, pass `--no-warnings` to `node` if your MCP client surfaces `stderr` experimental banners).
 
-### Instant Auto-Setup (`npx evo-engram setup`)
+### Instant Universal Auto-Setup (`npx evo-engram setup`)
 
-Skip manual JSON editing — auto-detect installed clients (Claude Code, Claude Desktop, Cursor, OpenCode, Antigravity), safely back up existing configs (`.bak`), and optionally install agent rules + auto-capture hooks in one step:
+Works out of the box across **12 coding & AI agents**: **Claude Code, Claude Desktop, Cursor, OpenCode, Antigravity, Windsurf, Gemini CLI, Codex CLI, VS Code (GitHub Copilot), Cline, Roo Code, and Zed** — auto-detecting installed clients, backing up existing configs (`.bak`), and installing **Proactive Auto-Save + Security Guardrail rules** and **auto-capture test hooks** in one command:
 
 ```bash
-npx -y evo-engram setup --with-rules --with-hooks
-# Or configure specific clients with two-layer global + per-repo memory:
-npx -y evo-engram setup --client claude-code,cursor,opencode --vault ./.engram --global-vault ~/.evo-engram --with-rules
+# Global daily-use setup (shared ~/.evo-engram vault across ALL installed agents):
+npx -y evo-engram setup --global --with-rules --with-hooks
+
+# Project-scoped setup (or two-layer: per-repo ./.engram + global ~/.evo-engram):
+npx -y evo-engram setup --vault ./.engram --global-vault ~/.evo-engram --with-rules --with-hooks
+
+# Target specific agents (or --client all):
+npx -y evo-engram setup --global --client claude-code,cursor,opencode,antigravity,windsurf,gemini-cli,codex,vscode,cline,roo,zed --with-rules
 ```
 
 ### Server Modes & Optional Flags

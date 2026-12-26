@@ -8,9 +8,9 @@ function readPackageVersion(): string {
   try {
     const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json');
     const raw = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return raw.version ?? '1.1.2';
+    return raw.version ?? '1.2.0';
   } catch {
-    return '1.1.2';
+    return '1.2.0';
   }
 }
 
@@ -21,7 +21,7 @@ Local-first universal MCP memory server (Plain Markdown + SQLite FTS5 + SIM/CRSI
 
 Usage:
   evo-engram [--vault <path>] [--global-vault <path>] [--mode <full|general>] [--git-friendly] [--semantic <off|local-hash|ollama:model|openai:url|model>]
-  evo-engram setup [--client <auto|claude-code|claude-desktop|cursor|opencode|antigravity|all>] [--dir <path>] [--vault <path>] [--global-vault <path>] [--mode <full|general>] [--with-rules] [--with-hooks] [--dry-run]
+  evo-engram setup [--client <auto|all|claude-code|claude-desktop|cursor|opencode|antigravity|windsurf|gemini-cli|codex|vscode|cline|roo|zed>] [--global] [--dir <path>] [--vault <path>] [--global-vault <path>] [--command <bin>] [--mode <full|general>] [--with-rules] [--with-hooks] [--dry-run]
   evo-engram status [--vault <path>] [--json]
   evo-engram search <query> [--vault <path>] [--global-vault <path>] [--limit <n>] [--json]
   evo-engram doctor [--vault <path>] [--fix] [--json]
@@ -29,8 +29,8 @@ Usage:
   evo-engram inspect [--vault <path>] [--global-vault <path>] [--port <n>]
   evo-engram sim-report [--vault <path>] [--write] [--json]
   evo-engram diff [--vault <path>] [--ref <git-ref>] [--json]
-  evo-engram init-rules [--target <agents|claude|cursor|all>] [--mode <full|general>] [--dir <path>]
-  evo-engram init-hooks [--target <claude|cursor|opencode|all>] [--dir <path>] [--vault <path>]
+  evo-engram init-rules [--target <agents|claude|cursor|gemini|windsurf|copilot|cline|roo|all>] [--mode <full|general>] [--dir <path>]
+  evo-engram init-hooks [--target <claude|cursor|opencode|all>] [--global] [--dir <path>] [--vault <path>]
   evo-engram hook-capture --event <post-tool|stop> [--vault <path>]
   evo-engram --help | -h
   evo-engram --version | -v
@@ -167,7 +167,7 @@ export function resolveServerMode(
 }
 
 async function runInitRulesCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<void> {
-  const { initAgentRules } = await import('./cli/init-rules.js');
+  const { ALL_RULES_TARGETS, initAgentRules } = await import('./cli/init-rules.js');
   const mode = resolveServerMode(argv, env);
   let targetArg = 'agents';
   let dir = cwd;
@@ -187,18 +187,20 @@ async function runInitRulesCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: 
 
   const rawTargets =
     targetArg === 'all'
-      ? ['agents', 'claude', 'cursor']
+      ? [...ALL_RULES_TARGETS]
       : targetArg
           .split(',')
           .map((t) => t.trim().toLowerCase())
           .filter(Boolean);
 
-  const validTargets: Array<'agents' | 'claude' | 'cursor'> = [];
+  const validTargets: Array<(typeof ALL_RULES_TARGETS)[number]> = [];
   for (const t of rawTargets) {
-    if (t === 'agents' || t === 'claude' || t === 'cursor') {
-      validTargets.push(t);
+    if ((ALL_RULES_TARGETS as readonly string[]).includes(t)) {
+      validTargets.push(t as (typeof ALL_RULES_TARGETS)[number]);
     } else {
-      throw new Error(`Invalid --target "${t}": expected agents, claude, cursor, or all`);
+      throw new Error(
+        `Invalid --target "${t}": expected all or one of ${ALL_RULES_TARGETS.join(', ')}`,
+      );
     }
   }
 
@@ -278,6 +280,8 @@ async function runSetupCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: stri
   let dir = cwd;
   let explicitVault: string | undefined;
   let explicitGlobalVault: string | undefined;
+  let commandBin: string | undefined;
+  const globalScope = argv.includes('--global');
   const withRules = argv.includes('--with-rules');
   const withHooks = argv.includes('--with-hooks');
   const dryRun = argv.includes('--dry-run');
@@ -301,6 +305,10 @@ async function runSetupCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: stri
       explicitGlobalVault = argv[++i]!;
     } else if (arg.startsWith('--global-vault=')) {
       explicitGlobalVault = arg.slice('--global-vault='.length);
+    } else if (arg === '--command' && argv[i + 1]) {
+      commandBin = argv[++i]!;
+    } else if (arg.startsWith('--command=')) {
+      commandBin = arg.slice('--command='.length);
     }
   }
 
@@ -332,6 +340,8 @@ async function runSetupCommand(argv: string[], env: NodeJS.ProcessEnv, cwd: stri
     dir,
     vaultPath: explicitVault,
     globalVaultPath: explicitGlobalVault,
+    global: globalScope,
+    commandBin,
     mode,
     withRules,
     withHooks,
@@ -510,6 +520,7 @@ async function runInitHooksCommand(argv: string[], _env: NodeJS.ProcessEnv, cwd:
   let targetArg = 'all';
   let dir = cwd;
   let explicitVault: string | undefined;
+  const globalScope = argv.includes('--global');
 
   for (let i = 3; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -549,6 +560,7 @@ async function runInitHooksCommand(argv: string[], _env: NodeJS.ProcessEnv, cwd:
     dir,
     targets: validTargets.length > 0 ? validTargets : ['claude', 'cursor', 'opencode'],
     vaultPath: explicitVault,
+    global: globalScope,
   });
 
   process.stdout.write(
