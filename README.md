@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/prakoso-id/evo-engram/actions/workflows/ci.yml/badge.svg)](https://github.com/prakoso-id/evo-engram/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/evo-engram.svg)](https://www.npmjs.com/package/evo-engram)
+[![Glama MCP Server](https://glama.ai/mcp/servers/prakoso-id/evo-engram/badges/score.svg)](https://glama.ai/mcp/servers/prakoso-id/evo-engram)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Node >=22.15](https://img.shields.io/badge/node-%3E%3D22.15-brightgreen.svg)](https://nodejs.org/)
 
@@ -367,6 +368,18 @@ npm install
 npm run build   # Compile TypeScript -> dist/
 npm test        # Run full Vitest suite (vault, scoring, task memory, SIM, context, report, MCP E2E, multi-process concurrency)
 ```
+
+---
+
+## Glama MCP Listing
+
+<a href="https://glama.ai/mcp/servers/prakoso-id/evo-engram">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/prakoso-id/evo-engram/badge" alt="evo-engram MCP server" />
+</a>
+
+Visit the [evo-engram listing on Glama](https://glama.ai/mcp/servers/prakoso-id/evo-engram) to:
+- Browse all registered MCP tools, resources, and prompts, and inspect the server quality score.
+- Test the server online before installing using the [Glama MCP Inspector](https://glama.ai/mcp/inspector).
 
 ---
 
