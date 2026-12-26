@@ -86,6 +86,18 @@ describe('Task 7: MCP Server (14 Tools, 3 Resources, 2 Prompts) & CLI', () => {
     for (const tool of tools) {
       const serialized = JSON.stringify(tool.inputSchema);
       expect(serialized, `Tool ${tool.name} inputSchema must not contain $ref`).not.toContain('"$ref"');
+      expect(tool.description && tool.description.length >= 60, `Tool ${tool.name} needs clear description`).toBe(true);
+      expect(tool.annotations, `Tool ${tool.name} must define MCP ToolAnnotations`).toBeDefined();
+      expect(tool.annotations?.openWorldHint).toBe(false);
+      const props = (tool.inputSchema as { properties?: Record<string, { description?: string }> }).properties;
+      if (props) {
+        for (const [propName, propDef] of Object.entries(props)) {
+          expect(
+            typeof propDef.description === 'string' && propDef.description.trim().length > 0,
+            `Tool ${tool.name}.${propName} must have a non-empty description`,
+          ).toBe(true);
+        }
+      }
     }
 
     const byName = new Map(tools.map((t) => [t.name, t.inputSchema as { properties?: Record<string, { type?: string }> }]));
